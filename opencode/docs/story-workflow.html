@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Story Flow – 13-Step Jira Story Workflow</title>
+<style>
+  :root {
+    --bg: #f5f7fb; --card: #ffffff; --ink: #172b4d; --muted: #5e6c84; --line: #dfe1e6;
+    --discover: #0052cc; --prepare: #6554c0; --build: #00875a; --ship: #ff8b00; --harden: #de350b; --close: #00a3bf;
+    --gate: #ffab00;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; }
+  header { background: linear-gradient(120deg, #0b2a5b, #0052cc 60%, #00a3bf); color: #fff; padding: 48px 6vw 40px; }
+  header h1 { margin: 0 0 6px; font-size: 2.1rem; letter-spacing: -0.5px; }
+  header p { margin: 0; opacity: .9; max-width: 860px; }
+  .cmd { display: inline-block; margin-top: 18px; background: rgba(0,0,0,.28); padding: 10px 16px; border-radius: 8px; font-family: ui-monospace, Consolas, monospace; font-size: .95rem; }
+  main { padding: 32px 6vw 64px; max-width: 1400px; margin: 0 auto; }
+  h2 { font-size: 1.35rem; margin: 40px 0 14px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px 22px; font-size: .9rem; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; }
+  .dot { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+
+  /* Pipeline overview */
+  .pipeline { display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px; margin-top: 16px; }
+  .phase { background: var(--card); border-radius: 12px; border-top: 6px solid var(--c); box-shadow: 0 1px 3px rgba(9,30,66,.12); padding: 14px 14px 10px; position: relative; }
+  .phase h3 { margin: 0 0 8px; font-size: .8rem; text-transform: uppercase; letter-spacing: 1.2px; color: var(--c); }
+  .phase .chip { display: flex; align-items: center; gap: 8px; font-size: .88rem; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  .phase .chip:last-child { border-bottom: 0; }
+  .num { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--c); color: #fff; font-weight: 700; font-size: .8rem; display: grid; place-items: center; }
+  .gate-ic { margin-left: auto; color: var(--gate); font-size: .85rem; font-weight: 700; }
+  .phase:not(:last-child)::after { content: "➜"; position: absolute; right: -14px; top: 42%; color: #97a0af; font-size: 1.1rem; }
+
+  /* Timeline */
+  .timeline { position: relative; margin-top: 10px; }
+  .timeline::before { content: ""; position: absolute; left: 27px; top: 0; bottom: 0; width: 4px; background: linear-gradient(var(--discover), var(--prepare), var(--build), var(--ship), var(--harden), var(--close)); border-radius: 2px; }
+  .step { position: relative; display: grid; grid-template-columns: 58px 1fr; gap: 16px; margin-bottom: 18px; }
+  .step .badge { width: 58px; height: 58px; border-radius: 50%; background: var(--c); color: #fff; font-weight: 800; font-size: 1.2rem; display: grid; place-items: center; box-shadow: 0 0 0 5px var(--bg); z-index: 1; }
+  .card { background: var(--card); border-radius: 12px; padding: 16px 20px; box-shadow: 0 1px 3px rgba(9,30,66,.12); border-left: 5px solid var(--c); }
+  .card h4 { margin: 0 0 4px; font-size: 1.08rem; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .card p { margin: 6px 0; color: #344563; font-size: .94rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .tag { font-size: .78rem; padding: 3px 10px; border-radius: 999px; background: #f4f5f7; border: 1px solid var(--line); color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+  .tag.agent { background: #deebff; border-color: #b3d4ff; color: #0747a6; }
+  .tag.model { background: #eae6ff; border-color: #c0b6f2; color: #403294; }
+  .tag.out { background: #e3fcef; border-color: #abf5d1; color: #006644; }
+  .gate { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .8px; background: #fff7d6; color: #974f0c; border: 1px solid var(--gate); padding: 2px 8px; border-radius: 6px; }
+  .phase-label { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--c); }
+
+  /* Loop box */
+  .loop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: .85rem; }
+  .loop .box { padding: 6px 12px; border-radius: 8px; background: #ffebe6; border: 1px solid #ffbdad; color: #bf2600; font-weight: 600; }
+  .loop .arr { color: #97a0af; }
+
+  table { width: 100%; border-collapse: collapse; background: var(--card); border-radius: 12px; overflow: hidden; box-shadow: 0 1px 3px rgba(9,30,66,.12); font-size: .9rem; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #f4f5f7; font-size: .78rem; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: .85em; background: #f4f5f7; padding: 1px 5px; border-radius: 4px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .panel { background: var(--card); border-radius: 12px; padding: 16px 20px; box-shadow: 0 1px 3px rgba(9,30,66,.12); }
+  .panel h3 { margin-top: 0; font-size: 1rem; }
+  .panel ul { margin: 0; padding-left: 20px; }
+  .panel li { margin: 4px 0; font-size: .92rem; }
+  footer { text-align: center; color: var(--muted); font-size: .82rem; padding: 20px; }
+  @media (max-width: 1100px) { .pipeline { grid-template-columns: repeat(3, 1fr); } .phase::after { display: none; } .grid2 { grid-template-columns: 1fr; } }
+  @media (max-width: 640px)  { .pipeline { grid-template-columns: 1fr; } }
+  @media print { header { -webkit-print-color-adjust: exact; print-color-adjust: exact; } .step { break-inside: avoid; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Story Flow — 13-Step Jira Story Workflow</h1>
+  <p>This workflow takes one Jira story in <code style="background:rgba(255,255,255,.15);color:#fff">oceanview_amazonconnect</code> from gap analysis to a reviewed draft pull request and a Jira comment. A primary orchestrator agent (<b>story-flow</b>) delegates each step to a specialised subagent, and each step runs on its own model. All Jira access goes through the Atlassian MCP server and all GitHub access goes through the GitHub MCP server.</p>
+  <div class="cmd">/story OCEAN-1234 &nbsp;[REPO=&lt;path&gt;] [from=&lt;n&gt;] [only=&lt;n&gt;] [release=vN] [review-rounds=4]</div>
+</header>
+
+<main>
+
+  <h2>At a glance</h2>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--discover)"></i>Discover</span>
+    <span><i class="dot" style="background:var(--prepare)"></i>Prepare</span>
+    <span><i class="dot" style="background:var(--build)"></i>Build</span>
+    <span><i class="dot" style="background:var(--ship)"></i>Ship</span>
+    <span><i class="dot" style="background:var(--harden)"></i>Harden</span>
+    <span><i class="dot" style="background:var(--close)"></i>Close</span>
+    <span><b style="color:var(--gate)">⛔ GATE</b> = the workflow waits for your explicit approval</span>
+  </div>
+
+  <div class="pipeline">
+    <div class="phase" style="--c:var(--discover)">
+      <h3>Discover</h3>
+      <div class="chip"><span class="num">1</span>Identify gaps<span class="gate-ic">?</span></div>
+      <div class="chip"><span class="num">2</span>Plan subtasks</div>
+      <div class="chip"><span class="num">3</span>Create subtasks<span class="gate-ic">⛔</span></div>
+    </div>
+    <div class="phase" style="--c:var(--prepare)">
+      <h3>Prepare</h3>
+      <div class="chip"><span class="num">4</span>Feature branch<span class="gate-ic">⛔</span></div>
+      <div class="chip"><span class="num">5</span>Plan the story<span class="gate-ic">?</span></div>
+      <div class="chip"><span class="num">6</span>Confirm &amp; save plan<span class="gate-ic">⛔</span></div>
+    </div>
+    <div class="phase" style="--c:var(--build)">
+      <h3>Build</h3>
+      <div class="chip"><span class="num">7</span>Implement</div>
+      <div class="chip"><span class="num">8</span>Review vs project</div>
+    </div>
+    <div class="phase" style="--c:var(--ship)">
+      <h3>Ship</h3>
+      <div class="chip"><span class="num">9</span>Push + draft PR<span class="gate-ic">⛔</span></div>
+      <div class="chip"><span class="num">10</span>Basic checks</div>
+    </div>
+    <div class="phase" style="--c:var(--harden)">
+      <h3>Harden</h3>
+      <div class="chip"><span class="num">11</span>Review loop ×4</div>
+    </div>
+    <div class="phase" style="--c:var(--close)">
+      <h3>Close</h3>
+      <div class="chip"><span class="num">12</span>Jira comment<span class="gate-ic">⛔</span></div>
+      <div class="chip"><span class="num">13</span>Wrap-up report</div>
+    </div>
+  </div>
+  <p style="color:var(--muted);font-size:.85rem;margin-top:8px"><b style="color:var(--gate)">?</b> = the workflow asks you questions and does not assume any answer.</p>
+
+  <h2>Step by step</h2>
+  <div class="timeline">
+
+    <div class="step" style="--c:var(--discover)">
+      <div class="badge">1</div>
+      <div class="card">
+        <span class="phase-label">Discover</span>
+        <h4>Identify the gaps for the story <span class="gate">Questions</span></h4>
+        <p>The planner reads the story, its epic, and every linked story through the Atlassian MCP server, then scans the repository for related code. It lists every gap, risk, and assumption. The orchestrator asks you about each one and records your answers.</p>
+        <div class="meta"><span class="tag agent">subtask-planner · mode=gaps</span><span class="tag model">gemini-4-argon</span><span class="tag out">docs/&lt;KEY&gt;/gaps.md</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--discover)">
+      <div class="badge">2</div>
+      <div class="card">
+        <span class="phase-label">Discover</span>
+        <h4>Plan the story cut into subtasks</h4>
+        <p>Using your gap answers, the planner splits the story into ordered subtasks: <code>[A]</code> items first, then <code>[B]</code>, then <code>[C]</code>. Each subtask gets a product description, a tech spec, a pattern reference, and acceptance criteria. The plan also includes a C4 diagram. Overlaps with existing subtasks are flagged.</p>
+        <div class="meta"><span class="tag agent">subtask-planner · mode=plan</span><span class="tag model">claude-sonnet-5.5</span><span class="tag out">docs/&lt;KEY&gt;/plan.md</span><span class="tag out">docs/&lt;KEY&gt;/subtasks/*.md</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--discover)">
+      <div class="badge">3</div>
+      <div class="card">
+        <span class="phase-label">Discover</span>
+        <h4>Create the subtasks in Jira <span class="gate">⛔ Gate</span></h4>
+        <p>You see the exact summaries, Blocks links, parent, project, and issue type. Nothing is written until you choose <b>Create in Jira</b>. The subtasks are then created in order, the Blocks links are added, and the result is verified. Subtasks that already exist are skipped.</p>
+        <div class="meta"><span class="tag agent">story-jira · create-subtasks</span><span class="tag model">claude-haiku-5.5</span><span class="tag out">new subtask keys</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--prepare)">
+      <div class="badge">4</div>
+      <div class="card">
+        <span class="phase-label">Prepare</span>
+        <h4>Create the feature branch <span class="gate">⛔ Confirm name</span></h4>
+        <p>The orchestrator proposes <code>feature/OCEAN-xxxx-short-name</code> for you to confirm. The branch is created from the newest <code>origin/release/vN</code>; versions are sorted numerically, so <code>v10</code> counts as newer than <code>v9</code>. The step stops if there are uncommitted changes or the branch already exists.</p>
+        <div class="meta"><span class="tag agent">story-git · branch</span><span class="tag model">mai-code-2-flash</span><span class="tag out">feature/OCEAN-xxxx-…</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--prepare)">
+      <div class="badge">5</div>
+      <div class="card">
+        <span class="phase-label">Prepare</span>
+        <h4>Plan the implementation — ask, never assume <span class="gate">Questions</span></h4>
+        <p>The planner drafts the implementation plan. It reads the matching <code>.github/instructions</code> files, finds an existing pattern for each step, and maps steps to subtasks. Anything that is not confirmed becomes a question: names, contracts, environment values, IAM, logging, and rollout. The question loop repeats until no questions remain open.</p>
+        <div class="meta"><span class="tag agent">story-planner</span><span class="tag model">kimi-k3</span><span class="tag out">draft plan + question list</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--prepare)">
+      <div class="badge">6</div>
+      <div class="card">
+        <span class="phase-label">Prepare</span>
+        <h4>Confirm and save the plan <span class="gate">⛔ Gate</span></h4>
+        <p>You review the goal, the success criteria, what is out of scope, the risks, and the step list. Then you choose <b>Confirm</b>, <b>Edit</b>, or <b>Cancel</b>. <b>Edit</b> returns to step 5. <b>Confirm</b> saves the approved plan, with one checkbox per step and a traceability table.</p>
+        <div class="meta"><span class="tag agent">story-flow (orchestrator)</span><span class="tag model">mai-code-2</span><span class="tag out">docs/plans/&lt;KEY&gt;-plan.md</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--build)">
+      <div class="badge">7</div>
+      <div class="card">
+        <span class="phase-label">Build</span>
+        <h4>Implement the plan</h4>
+        <p>The implementer works through the approved plan step by step. It follows the repository workflows (scaffolder, update-lambda, create-service) and every matching instruction file. It adds tests and formats each touched package, and ticks each step in the plan file when done. It never commits, pushes, or runs <code>terraform apply</code>.</p>
+        <div class="meta"><span class="tag agent">story-implementer</span><span class="tag model">claude-opus-5.5</span><span class="tag out">code + tests</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--build)">
+      <div class="badge">8</div>
+      <div class="card">
+        <span class="phase-label">Build</span>
+        <h4>Review the code against the project and its components</h4>
+        <p>A level-3 local review checks the touched packages against the release branch. It covers the Lambda packages, their Terraform modules, the aggregation files, and shared <code>common</code> code. You choose which findings to fix; by default, all High and Medium findings are fixed.</p>
+        <div class="meta"><span class="tag agent">code-review · level 3</span><span class="tag model">gpt-6.1-sol</span><span class="tag out">docs/reports/*.html</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--ship)">
+      <div class="badge">9</div>
+      <div class="card">
+        <span class="phase-label">Ship</span>
+        <h4>Push the code and create a draft PR <span class="gate">⛔ Gate</span></h4>
+        <p>You approve the commit message and the file list. The branch is then committed and pushed, and a <b>draft</b> pull request into <code>release/vN</code> is opened through the GitHub MCP server, using the repository's PR template. Force-pushes and merges are blocked.</p>
+        <div class="meta"><span class="tag agent">story-git · publish</span><span class="tag model">gpt-6-luna</span><span class="tag out">PR URL</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--ship)">
+      <div class="badge">10</div>
+      <div class="card">
+        <span class="phase-label">Ship</span>
+        <h4>Basic checks</h4>
+        <p>Every touched Lambda package goes through format, lint, type check, and tests (with coverage), plus <code>terraform fmt -check</code>. Packages are checked in parallel. Minimal fixes are applied automatically and pushed to the PR.</p>
+        <div class="meta"><span class="tag agent">lambda-check (per package)</span><span class="tag model">gpt-5.3-codex</span><span class="tag out">checks table</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--harden)">
+      <div class="badge">11</div>
+      <div class="card">
+        <span class="phase-label">Harden</span>
+        <h4>Review loop — 4 rounds, looking for bugs and errors</h4>
+        <p>Each round reviews the pushed branch. If it finds bugs or errors, they are fixed, checked again, and pushed. The loop ends early after two clean rounds in a row. Every round is recorded with its findings and report.</p>
+        <div class="loop">
+          <span class="box">Review</span><span class="arr">➜</span>
+          <span class="box">Fix</span><span class="arr">➜</span>
+          <span class="box">Re-check</span><span class="arr">➜</span>
+          <span class="box">Push</span><span class="arr">↻ ×4</span>
+        </div>
+        <div class="meta"><span class="tag agent">code-review</span><span class="tag model">gpt-6.1-terra</span><span class="tag agent">story-implementer · fix</span><span class="tag model">claude-opus-5.5</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--close)">
+      <div class="badge">12</div>
+      <div class="card">
+        <span class="phase-label">Close</span>
+        <h4>Comment on the original story <span class="gate">⛔ Gate</span></h4>
+        <p>You approve the comment text before it is posted. The comment contains the PR link, the branch, the created subtasks, a summary of the checks and reviews, and any open items. It is posted through the Atlassian MCP server.</p>
+        <div class="meta"><span class="tag agent">story-jira · comment</span><span class="tag model">gemini-3.8-flash</span><span class="tag out">Jira comment</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--close)">
+      <div class="badge">13</div>
+      <div class="card">
+        <span class="phase-label">Close</span>
+        <h4>Wrap-up report</h4>
+        <p>The state file is finalised. The orchestrator prints the step status table, the branch, the PR URL, the subtask keys, the checks and review-loop tables, any open items, and the next command. Nothing else is written to Jira or GitHub.</p>
+        <div class="meta"><span class="tag agent">story-flow (orchestrator)</span><span class="tag model">mai-code-2</span><span class="tag out">docs/&lt;KEY&gt;/workflow-state.md</span></div>
+      </div>
+    </div>
+  </div>
+
+  <h2>Agent and model map</h2>
+  <table>
+    <tr><th>#</th><th>Step</th><th>Agent</th><th>Model</th><th>Writes to</th><th>Gate</th></tr>
+    <tr><td>1</td><td>Identify gaps</td><td><code>subtask-planner</code></td><td><code>gemini-4-argon</code></td><td>docs</td><td>Questions</td></tr>
+    <tr><td>2</td><td>Plan subtasks</td><td><code>subtask-planner</code></td><td><code>claude-sonnet-5.5</code></td><td>docs</td><td>—</td></tr>
+    <tr><td>3</td><td>Create subtasks</td><td><code>story-jira</code></td><td><code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
+    <tr><td>4</td><td>Feature branch</td><td><code>story-git</code></td><td><code>mai-code-2-flash</code></td><td>local git</td><td>⛔ Name</td></tr>
+    <tr><td>5</td><td>Plan the story</td><td><code>story-planner</code></td><td><code>kimi-k3</code></td><td>—</td><td>Questions</td></tr>
+    <tr><td>6</td><td>Confirm &amp; save plan</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>⛔ Yes</td></tr>
+    <tr><td>7</td><td>Implement</td><td><code>story-implementer</code></td><td><code>claude-opus-5.5</code></td><td>code</td><td>—</td></tr>
+    <tr><td>8</td><td>Review vs project</td><td><code>code-review</code></td><td><code>gpt-6.1-sol</code></td><td>report</td><td>Pick fixes</td></tr>
+    <tr><td>9</td><td>Push + draft PR</td><td><code>story-git</code></td><td><code>gpt-6-luna</code></td><td>GitHub</td><td>⛔ Yes</td></tr>
+    <tr><td>10</td><td>Basic checks</td><td><code>lambda-check</code></td><td><code>gpt-5.3-codex</code></td><td>code (minimal)</td><td>—</td></tr>
+    <tr><td>11</td><td>Review loop ×4</td><td><code>code-review</code> + <code>story-implementer</code></td><td><code>gpt-6.1-terra</code> / <code>claude-opus-5.5</code></td><td>code, GitHub</td><td>—</td></tr>
+    <tr><td>12</td><td>Jira comment</td><td><code>story-jira</code></td><td><code>gemini-3.8-flash</code></td><td>Jira</td><td>⛔ Yes</td></tr>
+    <tr><td>13</td><td>Wrap-up report</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>—</td></tr>
+  </table>
+
+  <h2>Good to know</h2>
+  <div class="grid2">
+    <div class="panel">
+      <h3>Run and resume</h3>
+      <ul>
+        <li><code>/story OCEAN-1234</code> runs the whole workflow.</li>
+        <li><code>/story OCEAN-1234 from=7</code> resumes from step 7.</li>
+        <li><code>/story OCEAN-1234 only=10</code> runs only the checks.</li>
+        <li><code>release=v9</code> forces the base release branch.</li>
+        <li><code>REPO=/any/path/oceanview_amazonconnect</code> sets the repository path. The repository name is fixed, but the path is generic.</li>
+        <li>Progress is saved in <code>docs/&lt;KEY&gt;/workflow-state.md</code>.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Safety rules</h3>
+      <ul>
+        <li>Jira is accessed only through the Atlassian MCP server, never <code>acli</code>. Sign in via <code>/mcps</code>.</li>
+        <li>GitHub is accessed only through the GitHub MCP server, never <code>gh</code>.</li>
+        <li>Force-push, merge, rebase, <code>terraform apply</code>, and AWS calls are blocked.</li>
+        <li>Existing Jira issues are never edited, transitioned, or deleted.</li>
+        <li>If a step fails, the workflow stops and asks: <b>Retry</b>, <b>Skip</b>, or <b>Stop</b>.</li>
+        <li>Chat uses <b>ultracave</b> to save tokens. Files, commits, PRs, and Jira text stay in normal prose.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Files produced per story</h2>
+  <table>
+    <tr><th>Path (inside the repository)</th><th>Created in step</th><th>Contents</th></tr>
+    <tr><td><code>docs/&lt;KEY&gt;/gaps.md</code></td><td>1</td><td>Gaps, risks, and assumptions, with your answers</td></tr>
+    <tr><td><code>docs/&lt;KEY&gt;/plan.md</code></td><td>2–3</td><td>Subtask plan, C4 diagram, and Jira keys</td></tr>
+    <tr><td><code>docs/&lt;KEY&gt;/subtasks/*.md</code></td><td>2–3</td><td>One file per subtask, with its Jira description</td></tr>
+    <tr><td><code>docs/plans/&lt;KEY&gt;-plan.md</code></td><td>6–7</td><td>Approved implementation plan, with step checkboxes</td></tr>
+    <tr><td><code>docs/reports/*.html</code></td><td>8, 11</td><td>Code review reports</td></tr>
+    <tr><td><code>docs/&lt;KEY&gt;/workflow-state.md</code></td><td>all</td><td>Step status, branch, PR URL, and models used</td></tr>
+  </table>
+
+</main>
+<footer>Story Flow · agents in <code>.opencode/agents/</code> · command <code>.opencode/commands/story.md</code></footer>
+</body>
+</html>
