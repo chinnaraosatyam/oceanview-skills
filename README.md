@@ -1,5 +1,32 @@
 # Project Skills and Agents
 
+## OpenCode kit: one-line install
+
+The [`opencode/`](opencode/) folder contains the **Story Flow** workflow for [OpenCode](https://opencode.ai). It runs a Jira story through 13 steps: gaps, subtasks, branch, plan, implement, review, draft PR, checks, a 4-round review loop, and a Jira comment. It uses the Atlassian and GitHub MCP servers. See the [visual workflow guide](opencode/docs/story-workflow.md) and the [team setup guide](opencode/docs/TEAM_SETUP.md).
+
+**Install or update** (Linux, macOS, or WSL):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh | bash
+```
+
+**Windows:** download [`install-wsl.cmd`](https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install-wsl.cmd) and double-click it. It runs the same installer inside WSL.
+
+After installing:
+1. Open OpenCode in your `oceanview_amazonconnect` folder.
+2. Run `/mcps`, select `atlassian`, and sign in.
+3. Set `GITHUB_PERSONAL_ACCESS_TOKEN` in your shell profile so the workflow can create draft PRs.
+4. Run `/story OCEAN-1234`.
+
+| Task | Command |
+|---|---|
+| Update | Run the same install line again |
+| Check the setup | `curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh \| bash -s -- --check` |
+| Install into one repository checkout only | `... \| bash -s -- --repo /path/to/oceanview_amazonconnect` |
+| Uninstall | `... \| bash -s -- --uninstall` |
+
+## GitHub Copilot agents
+
 This directory contains reusable GitHub Copilot agents for the OceanView Amazon Connect project. They provide focused workflows for Lambda development, service packages, code review, and AWS cost analysis.
 
 ## Available Agents
