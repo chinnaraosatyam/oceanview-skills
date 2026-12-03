@@ -17,7 +17,7 @@ TARGET=""
 
 AGENTS=(story-flow story-jira story-git story-planner story-implementer subtask-planner code-review lambda-check ticket jira-subtask-writer)
 COMMANDS=(story ultracave ticket plan-ticket implement-ticket check code-review)
-SKILLS=(ultracave caveman c4-diagrams jira)
+SKILLS=(ultracave caveman rtk oceanview-repo-rules c4-diagrams jira)
 
 info() { printf '\033[1;34m[kit]\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m[ ok]\033[0m %s\n' "$*"; }

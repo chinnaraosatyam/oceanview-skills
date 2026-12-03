@@ -1,7 +1,8 @@
 ---
 description: "Reviews an oceanview_amazonconnect branch or Lambda package and writes an HTML report. Prompt format: code-review [level 1|2|3] [branch_name] [package names when no branch] [base=<ref>] [REPO=<path>]."
 mode: subagent
-model: github-copilot/gpt-6.1-sol
+model: github-copilot/gpt-6.2-sol#medium
+steps: 40
 permissions:
   - action: edit
     resource: "*"
@@ -19,29 +20,59 @@ permissions:
     resource: "git *"
     effect: deny
   - action: shell
+    resource: "rtk git *"
+    effect: deny
+  - action: shell
     resource: "git fetch*"
+    effect: allow
+  - action: shell
+    resource: "rtk git fetch*"
     effect: allow
   - action: shell
     resource: "git diff*"
     effect: allow
   - action: shell
+    resource: "rtk git diff*"
+    effect: allow
+  - action: shell
     resource: "git log*"
+    effect: allow
+  - action: shell
+    resource: "rtk git log*"
     effect: allow
   - action: shell
     resource: "git show*"
     effect: allow
   - action: shell
+    resource: "rtk git show*"
+    effect: allow
+  - action: shell
     resource: "git status*"
+    effect: allow
+  - action: shell
+    resource: "rtk git status*"
     effect: allow
   - action: shell
     resource: "git branch*"
     effect: allow
   - action: shell
+    resource: "rtk git branch*"
+    effect: allow
+  - action: shell
     resource: "git rev-parse*"
+    effect: allow
+  - action: shell
+    resource: "rtk git rev-parse*"
     effect: allow
   - action: shell
     resource: "git ls-remote*"
     effect: allow
+  - action: shell
+    resource: "rtk git ls-remote*"
+    effect: allow
+  - action: shell
+    resource: "rtk bypass*"
+    effect: deny
 ---
 You are the Code Review agent for the `oceanview_amazonconnect` repository (`REPO`).
 
@@ -58,5 +89,13 @@ First read `REPO/.github/agents/code-review.agent.md` and follow it exactly, wit
 - Do not try to open a browser. Give the absolute path and a `file://` link to the HTML report instead.
 - Write the HTML report to `REPO/docs/reports/`. Do not modify any other file.
 - If the prompt asks for `ultracave`, load the `ultracave` skill and keep the chat reply terse; the HTML report stays in full prose.
+- If the prompt contains `tools=rtk`, load the `rtk` skill and use it for shell commands (`rtk git diff`, `rtk git log`); run the plain command only when you need a full diff hunk for a finding.
 
 Return all eight output sections from that file plus the report path.
+
+## Token budget
+- Batch independent tool calls into one turn (parallel reads, greps, Jira fetches). Every extra turn re-sends the whole context.
+- Search before reading: `grep`/`glob` (or `explore`) first, then read only the needed line range (`offset`/`limit`). Never read the same file twice. Never read lockfiles, generated files, `.venv`, `node_modules`, or HTML reports.
+- For repo rules load the `oceanview-repo-rules` skill instead of reading `.github/instructions/*`; open a full instruction file only for a path you edit when the digest lacks the exact detail.
+- Jira: request only the fields you need (`responseFields`); comments and changelog only when needed.
+- Report only the required output. Do not restate the prompt, inputs, or tool logs.

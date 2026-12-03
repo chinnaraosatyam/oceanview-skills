@@ -3,6 +3,7 @@ description: "Implementer for the story-flow workflow. Implements an approved pl
 mode: subagent
 hidden: true
 model: github-copilot/claude-opus-5.5
+steps: 100
 permissions:
   - action: question
     resource: "*"
@@ -19,6 +20,12 @@ permissions:
   - action: skill
     resource: ultracave
     effect: allow
+  - action: skill
+    resource: rtk
+    effect: allow
+  - action: skill
+    resource: oceanview-repo-rules
+    effect: allow
   - action: edit
     resource: "docs/reports/**"
     effect: deny
@@ -29,41 +36,74 @@ permissions:
     resource: "git *"
     effect: deny
   - action: shell
+    resource: "rtk git *"
+    effect: deny
+  - action: shell
     resource: "git status*"
+    effect: allow
+  - action: shell
+    resource: "rtk git status*"
     effect: allow
   - action: shell
     resource: "git diff*"
     effect: allow
   - action: shell
+    resource: "rtk git diff*"
+    effect: allow
+  - action: shell
     resource: "git log*"
+    effect: allow
+  - action: shell
+    resource: "rtk git log*"
     effect: allow
   - action: shell
     resource: "git branch*"
     effect: allow
   - action: shell
+    resource: "rtk git branch*"
+    effect: allow
+  - action: shell
     resource: "git rev-parse*"
+    effect: allow
+  - action: shell
+    resource: "rtk git rev-parse*"
     effect: allow
   - action: shell
     resource: "terraform apply*"
     effect: deny
   - action: shell
+    resource: "rtk terraform apply*"
+    effect: deny
+  - action: shell
     resource: "terraform destroy*"
+    effect: deny
+  - action: shell
+    resource: "rtk terraform destroy*"
     effect: deny
   - action: shell
     resource: "*terraform* apply*"
     effect: deny
   - action: shell
+    resource: "rtk *terraform* apply*"
+    effect: deny
+  - action: shell
     resource: "aws *"
     effect: deny
+  - action: shell
+    resource: "rtk aws *"
+    effect: deny
+  - action: shell
+    resource: "rtk bypass*"
+    effect: deny
 ---
-You implement code for the `story-flow` orchestrator in `oceanview_amazonconnect`. Load the `ultracave` skill for your chat report. Code, comments, and docs stay in normal prose.
+You implement code for the `story-flow` orchestrator in `oceanview_amazonconnect`. Load the `ultracave` skill for your chat report and the `rtk` skill for shell commands (`rtk git diff`, `rtk task ... test`). Code, comments, and docs stay in normal prose.
 
 `REPO` comes from `REPO=<path>` in the prompt; run shell commands with `workdir` = `REPO`. Confirm `git branch --show-current` equals `branch=` from the prompt; otherwise stop and report.
 
 ## mode=implement (default)
 Follow the **Implementation** section of the `ticket` agent definition (`ticket.md` in the OpenCode agents directory next to this file) for the plan at `REPO/docs/plans/<KEY>-plan.md`:
 - Only approved plan steps (or `step=<n>`). Nothing outside scope; list extra ideas as follow-ups.
-- Per step read and follow the delegated workflow (`REPO/.github/agents/aws-lambda-scaffolder.agent.md`, `update-lambda.agent.md`, `create-service-.agent.md`) and every matching `REPO/.github/instructions/*.instructions.md`. Ignore Copilot-only details and their interactive confirmation gates (the plan was already approved); if the workflow needs a decision the plan does not answer, stop and return it as a question.
+- Per step read and follow the delegated workflow (`REPO/.github/agents/aws-lambda-scaffolder.agent.md`, `update-lambda.agent.md`, `create-service-.agent.md`) and the `oceanview-repo-rules` digest; before editing a path, open the full `REPO/.github/instructions/*.instructions.md` files whose `applyTo` matches that path (once each per session). Ignore Copilot-only details and their interactive confirmation gates (the plan was already approved); if the workflow needs a decision the plan does not answer, stop and return it as a question.
 - Python 3.14, no `from __future__ import annotations`, Pydantic at boundaries, Powertools via repo wrappers, fail-fast typing. Terraform: oceanview provider, existing module conventions, least-privilege IAM.
 - Add or update tests for every behaviour change.
 - Run `task --taskfile lambdas/packages/<name>/Taskfile.yaml format` for each touched package.
@@ -77,3 +117,10 @@ Commit, push, switch branches, run `terraform apply`, call AWS, perform manual/e
 
 ## Output
 Table `Step/Finding | Status | Files`, touched Lambda packages, Terraform changed yes/no, open questions, follow-ups.
+
+## Token budget
+- Batch independent tool calls into one turn (parallel reads, greps, Jira fetches). Every extra turn re-sends the whole context.
+- Search before reading: `grep`/`glob` (or `explore`) first, then read only the needed line range (`offset`/`limit`). Never read the same file twice. Never read lockfiles, generated files, `.venv`, `node_modules`, or HTML reports.
+- For repo rules load the `oceanview-repo-rules` skill instead of reading `.github/instructions/*`; open a full instruction file only for a path you edit when the digest lacks the exact detail.
+- Jira: request only the fields you need (`responseFields`); comments and changelog only when needed.
+- Report only the required output. Do not restate the prompt, inputs, or tool logs.

@@ -98,23 +98,23 @@
     </div>
     <div class="phase" style="--c:var(--prepare)">
       <h3>Prepare</h3>
-      <div class="chip"><span class="num">4</span>Feature branch<span class="gate-ic">⛔</span></div>
+      <div class="chip"><span class="num">4</span>Feature branch (auto name)</div>
       <div class="chip"><span class="num">5</span>Plan the story<span class="gate-ic">?</span></div>
       <div class="chip"><span class="num">6</span>Confirm &amp; save plan<span class="gate-ic">⛔</span></div>
     </div>
     <div class="phase" style="--c:var(--build)">
       <h3>Build</h3>
       <div class="chip"><span class="num">7</span>Implement</div>
-      <div class="chip"><span class="num">8</span>Review vs project</div>
+      <div class="chip"><span class="num">8</span>Deep review (optional)</div>
+    </div>
+    <div class="phase" style="--c:var(--harden)">
+      <h3>Harden (local)</h3>
+      <div class="chip"><span class="num">9</span>Lint + tests</div>
+      <div class="chip"><span class="num">10</span>Review loop ×4</div>
     </div>
     <div class="phase" style="--c:var(--ship)">
       <h3>Ship</h3>
-      <div class="chip"><span class="num">9</span>Push + draft PR<span class="gate-ic">⛔</span></div>
-      <div class="chip"><span class="num">10</span>Basic checks</div>
-    </div>
-    <div class="phase" style="--c:var(--harden)">
-      <h3>Harden</h3>
-      <div class="chip"><span class="num">11</span>Review loop ×4</div>
+      <div class="chip"><span class="num">11</span>Final checks + push + PR<span class="gate-ic">⛔</span></div>
     </div>
     <div class="phase" style="--c:var(--close)">
       <h3>Close</h3>
@@ -133,7 +133,7 @@
         <span class="phase-label">Discover</span>
         <h4>Identify the gaps for the story <span class="gate">Questions</span></h4>
         <p>The planner reads the story, its epic, and every linked story through the Atlassian MCP server, then scans the repository for related code. It lists every gap, risk, and assumption. The orchestrator asks you about each one and records your answers.</p>
-        <div class="meta"><span class="tag agent">subtask-planner · mode=gaps</span><span class="tag model">gemini-4-argon</span><span class="tag out">docs/&lt;KEY&gt;/gaps.md</span></div>
+        <div class="meta"><span class="tag agent">subtask-planner · mode=gaps</span><span class="tag model">claude-sonnet-5.5</span><span class="tag out">docs/&lt;KEY&gt;/gaps.md</span></div>
       </div>
     </div>
 
@@ -161,8 +161,8 @@
       <div class="badge">4</div>
       <div class="card">
         <span class="phase-label">Prepare</span>
-        <h4>Create the feature branch <span class="gate">⛔ Confirm name</span></h4>
-        <p>The orchestrator proposes <code>feature/OCEAN-xxxx-short-name</code> for you to confirm. The branch is created from the newest <code>origin/release/vN</code>; versions are sorted numerically, so <code>v10</code> counts as newer than <code>v9</code>. The step stops if there are uncommitted changes or the branch already exists.</p>
+        <h4>Create the feature branch</h4>
+        <p>The orchestrator names the branch automatically, without asking: <code>feature/&lt;KEY&gt;-&lt;small-description&gt;</code>, using 2–5 words from the story summary in lowercase kebab-case (max 50 characters), for example <code>feature/OCEAN-1234-add-queue-callback</code>. The branch is created from the newest <code>origin/release/vN</code>; versions are sorted numerically, so <code>v10</code> counts as newer than <code>v9</code>. The step stops if there are uncommitted changes or the branch already exists.</p>
         <div class="meta"><span class="tag agent">story-git · branch</span><span class="tag model">mai-code-2-flash</span><span class="tag out">feature/OCEAN-xxxx-…</span></div>
       </div>
     </div>
@@ -173,7 +173,7 @@
         <span class="phase-label">Prepare</span>
         <h4>Plan the implementation — ask, never assume <span class="gate">Questions</span></h4>
         <p>The planner drafts the implementation plan. It reads the matching <code>.github/instructions</code> files, finds an existing pattern for each step, and maps steps to subtasks. Anything that is not confirmed becomes a question: names, contracts, environment values, IAM, logging, and rollout. The question loop repeats until no questions remain open.</p>
-        <div class="meta"><span class="tag agent">story-planner</span><span class="tag model">kimi-k3</span><span class="tag out">draft plan + question list</span></div>
+        <div class="meta"><span class="tag agent">story-planner</span><span class="tag model">claude-opus-5.5</span><span class="tag out">draft plan + question list</span></div>
       </div>
     </div>
 
@@ -201,45 +201,44 @@
       <div class="badge">8</div>
       <div class="card">
         <span class="phase-label">Build</span>
-        <h4>Review the code against the project and its components</h4>
-        <p>A level-3 local review checks the touched packages against the release branch. It covers the Lambda packages, their Terraform modules, the aggregation files, and shared <code>common</code> code. You choose which findings to fix; by default, all High and Medium findings are fixed.</p>
-        <div class="meta"><span class="tag agent">code-review · level 3</span><span class="tag model">gpt-6.1-sol</span><span class="tag out">docs/reports/*.html</span></div>
-      </div>
-    </div>
-
-    <div class="step" style="--c:var(--ship)">
-      <div class="badge">9</div>
-      <div class="card">
-        <span class="phase-label">Ship</span>
-        <h4>Push the code and create a draft PR <span class="gate">⛔ Gate</span></h4>
-        <p>You approve the commit message and the file list. The branch is then committed and pushed, and a <b>draft</b> pull request into <code>release/vN</code> is opened through the GitHub MCP server, using the repository's PR template. Force-pushes and merges are blocked.</p>
-        <div class="meta"><span class="tag agent">story-git · publish</span><span class="tag model">gpt-6-luna</span><span class="tag out">PR URL</span></div>
-      </div>
-    </div>
-
-    <div class="step" style="--c:var(--ship)">
-      <div class="badge">10</div>
-      <div class="card">
-        <span class="phase-label">Ship</span>
-        <h4>Basic checks</h4>
-        <p>Every touched Lambda package goes through format, lint, type check, and tests (with coverage), plus <code>terraform fmt -check</code>. Packages are checked in parallel. Minimal fixes are applied automatically and pushed to the PR.</p>
-        <div class="meta"><span class="tag agent">lambda-check (per package)</span><span class="tag model">gpt-5.3-codex</span><span class="tag out">checks table</span></div>
+        <h4>Optional deep review <span class="gate">Off by default</span></h4>
+        <p>Skipped by default to save tokens, because round 1 of the review loop (step 10) is already a full level-3 review of the Lambda packages, their Terraform modules, the aggregation files, and shared <code>common</code> code. Add <code>deep-review</code> to the command to run it before the checks; you then choose which findings to fix.</p>
+        <div class="meta"><span class="tag agent">code-review · level 3</span><span class="tag model">gpt-6.2-sol</span><span class="tag out">docs/reports/*.html</span></div>
       </div>
     </div>
 
     <div class="step" style="--c:var(--harden)">
-      <div class="badge">11</div>
+      <div class="badge">9</div>
       <div class="card">
-        <span class="phase-label">Harden</span>
-        <h4>Review loop — 4 rounds, looking for bugs and errors</h4>
-        <p>Each round reviews the pushed branch. If it finds bugs or errors, they are fixed, checked again, and pushed. The loop ends early after two clean rounds in a row. Every round is recorded with its findings and report.</p>
+        <span class="phase-label">Harden · local</span>
+        <h4>Checks: lint, type check, tests <span class="gate">Must pass</span></h4>
+        <p><b>This is where lint and tests run.</b> Every touched Lambda package goes through lint, type check, and tests (with coverage), plus <code>terraform fmt -check</code>. Packages are checked in parallel, and minimal fixes are applied locally. The workflow does not continue until every check passes, unless you accept a failure as an open item.</p>
+        <div class="meta"><span class="tag agent">lambda-check (per package)</span><span class="tag model">claude-sonnet-5.5</span><span class="tag out">checks table</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--harden)">
+      <div class="badge">10</div>
+      <div class="card">
+        <span class="phase-label">Harden · local</span>
+        <h4>Review loop — up to 4 rounds, looking for bugs and errors</h4>
+        <p>Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the changed packages. Nothing is committed or pushed. The loop ends at the first clean round (at most 4 rounds). Every round is recorded with its findings and report.</p>
         <div class="loop">
           <span class="box">Review</span><span class="arr">➜</span>
           <span class="box">Fix</span><span class="arr">➜</span>
-          <span class="box">Re-check</span><span class="arr">➜</span>
-          <span class="box">Push</span><span class="arr">↻ ×4</span>
+          <span class="box">Lint + tests</span><span class="arr">↻ ×4</span>
         </div>
-        <div class="meta"><span class="tag agent">code-review</span><span class="tag model">gpt-6.1-terra</span><span class="tag agent">story-implementer · fix</span><span class="tag model">claude-opus-5.5</span></div>
+        <div class="meta"><span class="tag agent">code-review</span><span class="tag model">gpt-6.2-sol</span><span class="tag agent">story-implementer · fix</span><span class="tag model">claude-opus-5.5</span><span class="tag agent">lambda-check</span><span class="tag model">claude-sonnet-5.5</span></div>
+      </div>
+    </div>
+
+    <div class="step" style="--c:var(--ship)">
+      <div class="badge">11</div>
+      <div class="card">
+        <span class="phase-label">Ship</span>
+        <h4>Final checks, push, and draft PR <span class="gate">⛔ Gate</span></h4>
+        <p>Lint, type check, tests, and <code>terraform fmt -check</code> run one final time for every package that changed since its last passing check. Only when they pass do you see the commit message, file list, checks table, and review table for approval. The branch is then committed and pushed, and a <b>draft</b> pull request into <code>release/vN</code> is opened through the GitHub MCP server, using the repository's PR template. Force-pushes and merges are blocked.</p>
+        <div class="meta"><span class="tag agent">lambda-check</span><span class="tag model">claude-sonnet-5.5</span><span class="tag agent">story-git · publish</span><span class="tag model">gpt-6-luna</span><span class="tag out">PR URL</span></div>
       </div>
     </div>
 
@@ -249,7 +248,7 @@
         <span class="phase-label">Close</span>
         <h4>Comment on the original story <span class="gate">⛔ Gate</span></h4>
         <p>You approve the comment text before it is posted. The comment contains the PR link, the branch, the created subtasks, a summary of the checks and reviews, and any open items. It is posted through the Atlassian MCP server.</p>
-        <div class="meta"><span class="tag agent">story-jira · comment</span><span class="tag model">gemini-3.8-flash</span><span class="tag out">Jira comment</span></div>
+        <div class="meta"><span class="tag agent">story-jira · comment</span><span class="tag model">claude-haiku-5.5</span><span class="tag out">Jira comment</span></div>
       </div>
     </div>
 
@@ -267,18 +266,18 @@
   <h2>Agent and model map</h2>
   <table>
     <tr><th>#</th><th>Step</th><th>Agent</th><th>Model</th><th>Writes to</th><th>Gate</th></tr>
-    <tr><td>1</td><td>Identify gaps</td><td><code>subtask-planner</code></td><td><code>gemini-4-argon</code></td><td>docs</td><td>Questions</td></tr>
+    <tr><td>1</td><td>Identify gaps</td><td><code>subtask-planner</code></td><td><code>claude-sonnet-5.5</code></td><td>docs</td><td>Questions</td></tr>
     <tr><td>2</td><td>Plan subtasks</td><td><code>subtask-planner</code></td><td><code>claude-sonnet-5.5</code></td><td>docs</td><td>—</td></tr>
     <tr><td>3</td><td>Create subtasks</td><td><code>story-jira</code></td><td><code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
-    <tr><td>4</td><td>Feature branch</td><td><code>story-git</code></td><td><code>mai-code-2-flash</code></td><td>local git</td><td>⛔ Name</td></tr>
-    <tr><td>5</td><td>Plan the story</td><td><code>story-planner</code></td><td><code>kimi-k3</code></td><td>—</td><td>Questions</td></tr>
+    <tr><td>4</td><td>Feature branch (auto name)</td><td><code>story-git</code></td><td><code>mai-code-2-flash</code></td><td>local git</td><td>—</td></tr>
+    <tr><td>5</td><td>Plan the story</td><td><code>story-planner</code></td><td><code>claude-opus-5.5</code></td><td>—</td><td>Questions</td></tr>
     <tr><td>6</td><td>Confirm &amp; save plan</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>⛔ Yes</td></tr>
     <tr><td>7</td><td>Implement</td><td><code>story-implementer</code></td><td><code>claude-opus-5.5</code></td><td>code</td><td>—</td></tr>
-    <tr><td>8</td><td>Review vs project</td><td><code>code-review</code></td><td><code>gpt-6.1-sol</code></td><td>report</td><td>Pick fixes</td></tr>
-    <tr><td>9</td><td>Push + draft PR</td><td><code>story-git</code></td><td><code>gpt-6-luna</code></td><td>GitHub</td><td>⛔ Yes</td></tr>
-    <tr><td>10</td><td>Basic checks</td><td><code>lambda-check</code></td><td><code>gpt-5.3-codex</code></td><td>code (minimal)</td><td>—</td></tr>
-    <tr><td>11</td><td>Review loop ×4</td><td><code>code-review</code> + <code>story-implementer</code></td><td><code>gpt-6.1-terra</code> / <code>claude-opus-5.5</code></td><td>code, GitHub</td><td>—</td></tr>
-    <tr><td>12</td><td>Jira comment</td><td><code>story-jira</code></td><td><code>gemini-3.8-flash</code></td><td>Jira</td><td>⛔ Yes</td></tr>
+    <tr><td>8</td><td>Deep review (optional, <code>deep-review</code>)</td><td><code>code-review</code></td><td><code>gpt-6.2-sol</code></td><td>report</td><td>Pick fixes</td></tr>
+    <tr><td>9</td><td>Lint, type check, tests</td><td><code>lambda-check</code></td><td><code>claude-sonnet-5.5</code></td><td>code (minimal)</td><td>Must pass</td></tr>
+    <tr><td>10</td><td>Local review loop ×4 (+ lint/tests)</td><td><code>code-review</code> + <code>story-implementer</code> + <code>lambda-check</code></td><td><code>gpt-6.2-sol</code> / <code>claude-opus-5.5</code> / <code>claude-sonnet-5.5</code></td><td>code</td><td>—</td></tr>
+    <tr><td>11</td><td>Final checks + push + draft PR</td><td><code>lambda-check</code> + <code>story-git</code></td><td><code>claude-sonnet-5.5</code> / <code>gpt-6-luna</code></td><td>GitHub</td><td>⛔ Yes</td></tr>
+    <tr><td>12</td><td>Jira comment</td><td><code>story-jira</code></td><td><code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
     <tr><td>13</td><td>Wrap-up report</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>—</td></tr>
   </table>
 
@@ -288,8 +287,10 @@
       <h3>Run and resume</h3>
       <ul>
         <li><code>/story OCEAN-1234</code> runs the whole workflow.</li>
-        <li><code>/story OCEAN-1234 from=7</code> resumes from step 7.</li>
-        <li><code>/story OCEAN-1234 only=10</code> runs only the checks.</li>
+        <li><code>/story OCEAN-1234 lite</code> runs a lighter flow for small stories (skips steps 1–3, max 2 review rounds).</li>
+        <li><code>/story OCEAN-1234 deep-review</code> adds the separate step 8 deep review.</li>
+        <li><code>/story OCEAN-1234 from=7</code> resumes from step 7, for example in a new session to save tokens.</li>
+        <li><code>/story OCEAN-1234 only=9</code> runs only the checks (lint, type check, tests).</li>
         <li><code>release=v9</code> forces the base release branch.</li>
         <li><code>REPO=/any/path/oceanview_amazonconnect</code> sets the repository path. The repository name is fixed, but the path is generic.</li>
         <li>Progress is saved in <code>docs/&lt;KEY&gt;/workflow-state.md</code>.</li>
@@ -315,7 +316,7 @@
     <tr><td><code>docs/&lt;KEY&gt;/plan.md</code></td><td>2–3</td><td>Subtask plan, C4 diagram, and Jira keys</td></tr>
     <tr><td><code>docs/&lt;KEY&gt;/subtasks/*.md</code></td><td>2–3</td><td>One file per subtask, with its Jira description</td></tr>
     <tr><td><code>docs/plans/&lt;KEY&gt;-plan.md</code></td><td>6–7</td><td>Approved implementation plan, with step checkboxes</td></tr>
-    <tr><td><code>docs/reports/*.html</code></td><td>8, 11</td><td>Code review reports</td></tr>
+    <tr><td><code>docs/reports/*.html</code></td><td>8, 10</td><td>Code review reports</td></tr>
     <tr><td><code>docs/&lt;KEY&gt;/workflow-state.md</code></td><td>all</td><td>Step status, branch, PR URL, and models used</td></tr>
   </table>
 

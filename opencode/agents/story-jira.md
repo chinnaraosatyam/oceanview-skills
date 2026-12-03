@@ -2,7 +2,8 @@
 description: "Jira writer for the story-flow workflow via the Atlassian MCP server (never acli). action=create-subtasks creates approved subtasks plus Blocks links; action=comment adds one comment to a story. Only runs with an approved payload from story-flow."
 mode: subagent
 hidden: true
-model: github-copilot/claude-haiku-5.5
+model: github-copilot/claude-haiku-5.5#low
+steps: 20
 permissions:
   - action: edit
     resource: "*"
@@ -65,3 +66,9 @@ Return: table `Order | Key | Summary | Blocks | Blocked by | URL | Result`, plus
 
 ## action=comment
 Call `addOrEditJiraIssueComment` on the story with the exact markdown comment given (no `commentId`). Return the comment ID and the story URL.
+
+## Token budget
+- Batch independent tool calls into one turn (parallel reads, greps, Jira fetches). Every extra turn re-sends the whole context.
+- Search before reading: `grep`/`glob` (or `explore`) first, then read only the needed line range (`offset`/`limit`). Never read the same file twice. Never read lockfiles, generated files, `.venv`, `node_modules`, or HTML reports.
+- Jira: request only the fields you need (`responseFields`); comments and changelog only when needed.
+- Report only the required output. Do not restate the prompt, inputs, or tool logs.
