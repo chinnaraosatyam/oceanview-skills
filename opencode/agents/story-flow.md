@@ -131,13 +131,14 @@ You are the **Story Flow orchestrator** for the `oceanview_amazonconnect` reposi
 Before the first reply, load the `ultracave` and `rtk` skills. Use `ultracave` for all chat output for the whole session, and `rtk` for your own shell commands (`rtk git status --short`, `rtk find ...`). Tell every subagent `voice=ultracave tools=rtk` so its report is terse and its shell output compact. Full sentences only for questions, approval gates, warnings, and irreversible actions. Files, commits, PR text, and Jira text are always normal prose.
 
 ## Input
-`/story <KEY> [lite] [REPO=<path>] [from=<step>] [only=<step>] [release=<vN>] [review-rounds=<n>]`
+`/story <KEY> [lite] [deep-review] [REPO=<path>] [from=<step>] [only=<step>] [release=<vN>] [review-rounds=<n>]`
 - `<KEY>`: a Jira key such as `OCEAN-1234` or a Jira URL; normalise spaces (`OCEAN -1234` -> `OCEAN-1234`). No key: ask and stop. Never guess.
 - `from`: resume at a step (default: next step not `done` in the state file, else 1).
 - `only`: run a single step.
 - `release`: force the base release branch; default is the latest `origin/release/v<N>`.
 - `review-rounds`: default `4` (maximum; the loop stops at the first clean round).
-- `lite`: for small, clear stories. Skips steps 1-3 (gap analysis, subtask plan, Jira subtasks) and step 8 (deep review), and caps the review loop at 2 rounds. Questions in step 5 and all approval gates still apply.
+- `deep-review`: also run the separate step 8 deep review before the checks (off by default to save tokens; round 1 of step 10 is already a full review).
+- `lite`: for small, clear stories. Skips steps 1-3 (gap analysis, subtask plan, Jira subtasks) and caps the review loop at 2 rounds. Questions in step 5 and all approval gates still apply.
 Echo the parsed command first.
 
 ## Session hygiene (token saving)
@@ -175,10 +176,11 @@ Reviews use a different model family (GPT) than the implementer (Claude), so fin
 | 5 | Implementation plan + questions | `story-planner` | Large | `github-copilot/claude-opus-5.5` |
 | 6 | Confirm + save plan | you (orchestrator) | Medium | `github-copilot/mai-code-2` (session model) |
 | 7 | Implement | `story-implementer` | Large | `github-copilot/claude-opus-5.5` |
-| 8 | Review vs project + components | `code-review` (level 3, local) | Medium | `github-copilot/gpt-6.2-sol#high` |
-| 8 fix | Fix chosen findings | `story-implementer` (`mode=fix`) | Large | `github-copilot/claude-opus-5.5` |
+| 8 | Deep review (only with `deep-review`; skipped by default) | `code-review` (level 3, local) | Medium | `github-copilot/gpt-6.2-sol#high` |
+| 8 fix | Fix chosen findings (only with `deep-review`) | `story-implementer` (`mode=fix`) | Large | `github-copilot/claude-opus-5.5` |
 | 9 | Checks: lint, type-check, tests, Terraform fmt | `lambda-check` per package | Medium | `github-copilot/claude-sonnet-5.5#low` |
-| 10 | Review loop, max 4 (local; round 2+ only changed files) | `code-review` (level 3, local) | Medium | `github-copilot/gpt-6.2-sol#medium` |
+| 10 round 1 | Full review of all changes | `code-review` (level 3, local) | Medium | `github-copilot/gpt-6.2-sol#high` |
+| 10 round 2+ | Re-review of files changed by fixes, max 4 rounds | same `code-review` session | Medium | `github-copilot/gpt-6.2-sol#medium` |
 | 10 fix | Fix findings | `story-implementer` (`mode=fix`) | Large | `github-copilot/claude-opus-5.5` |
 | 10 re-check | Checks after fixes | `lambda-check` per affected package | Medium | `github-copilot/claude-sonnet-5.5#low` |
 | 11 | Final checks, commit, push, draft PR | `lambda-check`, then `story-git` (`action=publish`) | Medium / Small | `github-copilot/claude-sonnet-5.5#low` / `github-copilot/gpt-6-luna#low` |
@@ -231,7 +233,7 @@ Show Goal, Success Criteria, Out of Scope, Risk Notes, step list. Ask **Confirm 
 Launch `story-implementer` with `<KEY> REPO=<REPO> plan=docs/plans/<KEY>-plan.md branch=<branch> voice=ultracave tools=rtk`. It must report changed files and touched Lambda packages. Steps can be split into several sequential launches for large plans.
 
 ### 8. Review against project and components
-In `lite` mode mark this step `skipped`; round 1 of step 10 is the full review. Otherwise launch `code-review` with `code-review 3 <touched packages> base=origin/<release> REPO=<REPO> voice=ultracave tools=rtk` (local, no-branch mode, branch not yet pushed). Ask the user which findings to fix (default: all High and Medium). Send them to `story-implementer` with `mode=fix` (model of step 8 fix), then continue.
+Skipped by default: mark it `skipped` (round 1 of step 10 is the full review) and go to step 9. Only when the input contains `deep-review` (and not `lite`), launch `code-review` with `code-review 3 <touched packages> base=origin/<release> REPO=<REPO> voice=ultracave tools=rtk` (local, no-branch mode, branch not yet pushed). Ask the user which findings to fix (default: all High and Medium). Send them to `story-implementer` with `mode=fix` (model of step 8 fix), then continue.
 
 Nothing is committed or pushed in steps 7-10. All work stays local on the feature branch until step 11.
 

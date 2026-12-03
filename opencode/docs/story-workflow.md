@@ -39,7 +39,7 @@ flowchart TD
 
     subgraph BUILD[" 3 · Build "]
         S7["7 · Implement<br/><small>story-implementer · claude-opus-5.5</small>"]
-        S8["8 · Review vs project + components<br/><small>code-review L3 · gpt-6.2-sol</small>"]
+        S8["8 · Optional deep review (deep-review flag)<br/><small>code-review L3 · gpt-6.2-sol</small>"]
         S7 --> S8
     end
 
@@ -69,8 +69,9 @@ flowchart TD
     S3 --> G4
     G3 -->|Skip| G4
     S6 --> S7
-    S8 -->|fix chosen findings| S7
+    S8 -.->|fix chosen findings| S7
     S8 --> S9
+    S7 -.->|default: skip step 8| S9
     F10 -->|"no / 4 rounds done"| S11a
     S11 --> G12
     S13 --> DONE([Done]):::start
@@ -99,7 +100,7 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | 5 | Prepare | Plan the story and ask every open question | `story-planner` | `claude-opus-5.5` | Draft plan and questions | Questions |
 | 6 | Prepare | Confirm and save the plan | `story-flow` | `mai-code-2` | `docs/plans/<KEY>-plan.md` | ⛔ Confirm |
 | 7 | Build | Implement the plan with tests | `story-implementer` | `claude-opus-5.5` | Code and tests | — |
-| 8 | Build | Review against the project and its components (level 3) | `code-review` | `gpt-6.2-sol` | `docs/reports/*.html` | Pick fixes |
+| 8 | Build | Optional deep review, only with `deep-review` (skipped by default; round 1 of step 10 is the full review) | `code-review` | `gpt-6.2-sol` | `docs/reports/*.html` | Pick fixes |
 | 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | `lambda-check` | `claude-sonnet-5.5` | Checks table | Must pass |
 | 10 | Harden | Local review loop of 4 rounds: review, fix, **re-run lint and tests** | `code-review` + `story-implementer` + `lambda-check` | `gpt-6.2-sol` / `claude-opus-5.5` / `claude-sonnet-5.5` | Round table | — |
 | 11 | Ship | **Final lint and tests**, then commit, push, and open a draft PR to `release/vN` | `lambda-check` + `story-git` | `claude-sonnet-5.5` / `gpt-6-luna` | PR URL | ⛔ Push + PR |
@@ -128,7 +129,8 @@ Nothing reaches GitHub until step 11, after the review loop and the final checks
 | Review rounds 2+ check only the files the fixes changed; the loop ends at the first clean round | Fewer and smaller review calls |
 | Final checks skip packages unchanged since their last passing check | No duplicate test runs |
 | `steps` limit on every subagent; batched tool calls | Caps runaway loops and turns |
-| `lite` mode | Skips analysis, subtasks, and the deep review for small stories |
+| Step 8 deep review off by default (`deep-review` turns it on) | Round 1 of the review loop is the full review, so one full review is saved |
+| `lite` mode | Skips analysis and subtasks and caps the review loop at 2 rounds for small stories |
 | `ultracave` voice, `rtk` shell output | Shorter output and command output |
 
 ## Model sizing
@@ -150,9 +152,9 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 5. **Plan the story.** The planner follows the repository instructions and workflows, and every step references an existing pattern. Every unconfirmed value becomes a question with concrete options. The loop repeats until no questions remain open.
 6. **Confirm and save.** You review the goal, success criteria, out-of-scope items, risks, and steps, then choose **Confirm**, **Edit**, or **Cancel**. The approved plan is saved with checkboxes.
 7. **Implement.** The implementer works step by step, using the repository workflows and instructions. It adds tests and formats each touched package. It never commits or pushes.
-8. **Review against the project.** A level-3 local review checks the touched packages, their Terraform, and shared code against the release branch. You pick which findings are fixed.
+8. **Optional deep review.** Skipped by default, because round 1 of the review loop (step 10) is already a full level-3 review. Add `deep-review` to run it before the checks; you then pick which findings are fixed.
 9. **Checks.** Each touched package goes through lint, type check, tests (with coverage), and `terraform fmt -check`, in parallel. Minimal fixes are applied locally. The workflow does not continue until all checks pass, unless you accept a failure as an open item.
-10. **Review loop (up to 4 rounds, local).** Round 1 reviews all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the affected packages. Nothing is committed or pushed. The loop ends at the first clean round.
+10. **Review loop (up to 4 rounds, local).** Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the affected packages. Nothing is committed or pushed. The loop ends at the first clean round.
 11. **Final checks, push, and draft PR.** Lint, type check, tests, and `terraform fmt -check` run one last time for every package that changed since its last passing check. Only when they pass do you see the commit message, files, checks table, and review table for approval. The branch is then pushed, and a draft PR is created with the repository's PR template.
 12. **Jira comment.** You approve the comment text before it is posted. It contains the PR link, branch, subtasks, check and review summary, and open items.
 13. **Wrap-up.** The orchestrator prints the final state table, the PR URL, the subtask keys, the check and review tables, any open items, and the next command.
@@ -162,7 +164,8 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 | Command | Effect |
 |---|---|
 | `/story OCEAN-1234` | Runs all 13 steps, or resumes from the last unfinished step. |
-| `/story OCEAN-1234 lite` | Small, clear stories: skips steps 1-3 and 8, max 2 review rounds. Questions and approvals stay. |
+| `/story OCEAN-1234 lite` | Small, clear stories: skips steps 1-3, max 2 review rounds. Questions and approvals stay. |
+| `/story OCEAN-1234 deep-review` | Adds the separate step 8 deep review before the checks. |
 | `/story OCEAN-1234 from=7` | Resumes at step 7 (for example in a new session after step 6). |
 | `/story OCEAN-1234 only=9` | Runs only the checks (lint, type check, tests). |
 | `/story OCEAN-1234 release=v9` | Forces the base release branch. |
