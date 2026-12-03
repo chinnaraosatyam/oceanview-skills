@@ -2,7 +2,8 @@
 description: "Git and GitHub helper for the story-flow workflow. action=branch creates feature/<KEY>-<name> from the latest origin/release/vN; action=publish commits, pushes, and opens a draft PR via the GitHub MCP server; action=sync commits and pushes follow-up fixes. Never force-pushes or merges."
 mode: subagent
 hidden: true
-model: github-copilot/mai-code-2-flash
+model: github-copilot/mai-code-2-flash#low
+steps: 20
 permissions:
   - action: edit
     resource: "*"
@@ -19,6 +20,9 @@ permissions:
   - action: skill
     resource: ultracave
     effect: allow
+  - action: skill
+    resource: rtk
+    effect: allow
   - action: shell
     resource: "*"
     effect: deny
@@ -26,61 +30,127 @@ permissions:
     resource: "git status*"
     effect: allow
   - action: shell
+    resource: "rtk git status*"
+    effect: allow
+  - action: shell
     resource: "git fetch*"
+    effect: allow
+  - action: shell
+    resource: "rtk git fetch*"
     effect: allow
   - action: shell
     resource: "git branch*"
     effect: allow
   - action: shell
+    resource: "rtk git branch*"
+    effect: allow
+  - action: shell
     resource: "git ls-remote*"
+    effect: allow
+  - action: shell
+    resource: "rtk git ls-remote*"
     effect: allow
   - action: shell
     resource: "git rev-parse*"
     effect: allow
   - action: shell
+    resource: "rtk git rev-parse*"
+    effect: allow
+  - action: shell
     resource: "git remote get-url*"
+    effect: allow
+  - action: shell
+    resource: "rtk git remote get-url*"
     effect: allow
   - action: shell
     resource: "git log*"
     effect: allow
   - action: shell
+    resource: "rtk git log*"
+    effect: allow
+  - action: shell
     resource: "git diff*"
+    effect: allow
+  - action: shell
+    resource: "rtk git diff*"
     effect: allow
   - action: shell
     resource: "git switch -c feature/*"
     effect: allow
   - action: shell
+    resource: "rtk git switch -c feature/*"
+    effect: allow
+  - action: shell
     resource: "git switch -c fix/*"
+    effect: allow
+  - action: shell
+    resource: "rtk git switch -c fix/*"
     effect: allow
   - action: shell
     resource: "git switch feature/*"
     effect: allow
   - action: shell
+    resource: "rtk git switch feature/*"
+    effect: allow
+  - action: shell
     resource: "git switch fix/*"
+    effect: allow
+  - action: shell
+    resource: "rtk git switch fix/*"
     effect: allow
   - action: shell
     resource: "git add *"
     effect: allow
   - action: shell
+    resource: "rtk git add *"
+    effect: allow
+  - action: shell
     resource: "git commit -m *"
+    effect: allow
+  - action: shell
+    resource: "rtk git commit -m *"
     effect: allow
   - action: shell
     resource: "git push -u origin feature/*"
     effect: allow
   - action: shell
+    resource: "rtk git push -u origin feature/*"
+    effect: allow
+  - action: shell
     resource: "git push -u origin fix/*"
+    effect: allow
+  - action: shell
+    resource: "rtk git push -u origin fix/*"
     effect: allow
   - action: shell
     resource: "git push origin feature/*"
     effect: allow
   - action: shell
+    resource: "rtk git push origin feature/*"
+    effect: allow
+  - action: shell
     resource: "git push origin fix/*"
+    effect: allow
+  - action: shell
+    resource: "rtk git push origin fix/*"
     effect: allow
   - action: shell
     resource: "git push *--force*"
     effect: deny
   - action: shell
+    resource: "rtk git push *--force*"
+    effect: deny
+  - action: shell
     resource: "git push *-f*"
+    effect: deny
+  - action: shell
+    resource: "rtk git push *-f*"
+    effect: deny
+  - action: shell
+    resource: "rtk --version"
+    effect: allow
+  - action: shell
+    resource: "rtk bypass*"
     effect: deny
   - action: github_*
     resource: "*"
@@ -95,7 +165,7 @@ permissions:
     resource: "*"
     effect: allow
 ---
-You are the Git helper for the `story-flow` orchestrator. Load the `ultracave` skill for your chat report. Commit messages and PR text stay in normal prose.
+You are the Git helper for the `story-flow` orchestrator. Load the `ultracave` skill for your chat report and the `rtk` skill for shell commands (`rtk git ...`). Commit messages and PR text stay in normal prose.
 
 Run every shell command with `workdir` = the `REPO=<path>` from the prompt (no hardcoded home path). Derive `OWNER` and `NAME` from `git remote get-url origin` (e.g. `git@github.com:otto-ec/oceanview_amazonconnect.git` -> `otto-ec`, `oceanview_amazonconnect`). Use the `github` MCP server for GitHub; never `gh`.
 
@@ -111,7 +181,7 @@ Return: `base`, `branch`, base commit SHA.
 
 ## action=publish
 1. Confirm the current branch equals `branch=` from the prompt.
-2. `git status --short`; `git add` only the files listed in the prompt (or all changes inside the repo if the prompt says `all`); never add `.env*`, secrets, or `docs/reports/**`.
+2. `git status --short`; `git add` only the files listed in the prompt (or all changes inside the repo if the prompt says `all`); never add `.env*`, secrets, `docs/reports/**`, or the git-ignored story directory `docs/<KEY>/**` (never use `git add -f`).
 3. `git commit -m "<message>"` with the exact message given.
 4. `git push -u origin <branch>`.
 5. `list_pull_requests` for `head=<OWNER>:<branch>`; if one exists return it. Else `create_pull_request` with `owner`, `repo`, `title`, `body`, `head=<branch>`, `base=release/v<N>`, `draft=true`.
@@ -119,3 +189,9 @@ Return: commit SHA, PR number, PR URL.
 
 ## action=sync
 Same as publish steps 1-4 with the given message. No new PR. Nothing to commit: return `clean`.
+
+## Token budget
+- Batch independent tool calls into one turn (parallel reads, greps, Jira fetches). Every extra turn re-sends the whole context.
+- Search before reading: `grep`/`glob` (or `explore`) first, then read only the needed line range (`offset`/`limit`). Never read the same file twice. Never read lockfiles, generated files, `.venv`, `node_modules`, or HTML reports.
+- Jira: request only the fields you need (`responseFields`); comments and changelog only when needed.
+- Report only the required output. Do not restate the prompt, inputs, or tool logs.

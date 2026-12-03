@@ -14,7 +14,7 @@ This guide sets up the Story Flow workflow (`/story OCEAN-1234`) and its agents,
 | Jira account on `otto-eg.atlassian.net` | Atlassian MCP sign-in | — |
 | GitHub personal access token (PAT) | GitHub MCP server for draft PRs | see step 4 |
 
-Models used, which must be enabled for your Copilot seat: `mai-code-2`, `mai-code-2-flash`, `gemini-4-argon`, `gemini-3.8-flash`, `claude-sonnet-5.5`, `claude-haiku-5.5`, `claude-opus-5.5`, `kimi-k3`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-5.3-codex`. If a model is missing, the workflow asks which model to use instead. You can also change the model table in `agents/story-flow.md`.
+Models used, which must be enabled for your Copilot seat: `claude-opus-5.5` (planning and coding), `claude-sonnet-5.5`, `gpt-6.2-sol`, and `mai-code-2` (analysis, reviews, checks, orchestration), `claude-haiku-5.5`, `mai-code-2-flash`, and `gpt-6-luna` (mechanical steps). Optional: install [RTK](https://github.com/rtk-ai/rtk) for compact shell output; the `rtk` skill falls back to plain commands when it is missing. If a model is missing, the workflow asks which model to use instead. You can also change the model table in `agents/story-flow.md`.
 
 ## 2. Install with one command
 
@@ -74,7 +74,7 @@ opencode
 /story OCEAN-1234
 ```
 
-Other commands: `/story OCEAN-1234 from=7` (resume), `only=10` (single step), `release=v9`, and `REPO=/other/path/oceanview_amazonconnect`. Each run records its progress in `docs/<KEY>/workflow-state.md` inside the repository.
+Other commands: `/story OCEAN-1234 from=7` (resume), `only=9` (checks only), `release=v9`, and `REPO=/other/path/oceanview_amazonconnect`. Each run records its progress in `docs/<KEY>/workflow-state.md` inside the repository.
 
 The visual guide to all 13 steps is in `docs/story-workflow.html`. Open it in a browser.
 
@@ -95,7 +95,7 @@ OpenCode reloads agents, commands, and skills automatically when the files chang
 | `github` fails with HTTP 401 or 403 | The token has expired, lacks the scopes above, or is not SSO-authorised for `otto-ec`. |
 | A model is not available | Enable it in your Copilot settings, or change it in the model table in `agents/story-flow.md`. |
 | "REPO not found" | Pass `REPO=/path/to/oceanview_amazonconnect`, or start OpenCode inside the repository. |
-| `task`/`terraform` errors in step 10 | Install the tools and the package dependencies (Poetry), as described in `docs/LAMBDA_DEVELOPMENT.md` in the repository. |
+| `task`/`terraform` errors in steps 9-11 | Install the tools and the package dependencies (Poetry), as described in `docs/LAMBDA_DEVELOPMENT.md` in the repository. |
 
 ## What gets installed
 
