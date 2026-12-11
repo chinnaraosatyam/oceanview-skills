@@ -26,6 +26,9 @@ permissions:
   - action: skill
     resource: oceanview-repo-rules
     effect: allow
+  - action: skill
+    resource: graphify
+    effect: allow
   - action: edit
     resource: "docs/reports/**"
     effect: deny
@@ -93,12 +96,65 @@ permissions:
     resource: "rtk aws *"
     effect: deny
   - action: shell
+    resource: "graphify --version"
+    effect: allow
+  - action: shell
+    resource: "graphify def *"
+    effect: allow
+  - action: shell
+    resource: "graphify callers *"
+    effect: allow
+  - action: shell
+    resource: "graphify callees *"
+    effect: allow
+  - action: shell
+    resource: "graphify affected *"
+    effect: allow
+  - action: shell
+    resource: "graphify importers *"
+    effect: allow
+  - action: shell
+    resource: "graphify tests *"
+    effect: allow
+  - action: shell
+    resource: "graphify outline *"
+    effect: allow
+  - action: shell
+    resource: "graphify path *"
+    effect: allow
+  - action: shell
+    resource: "graphify chain *"
+    effect: allow
+  - action: shell
+    resource: "graphify explain *"
+    effect: allow
+  - action: shell
+    resource: "graphify query *"
+    effect: allow
+  - action: shell
+    resource: "graphify extract*"
+    effect: deny
+  - action: shell
+    resource: "graphify update*"
+    effect: deny
+  - action: shell
+    resource: "graphify watch*"
+    effect: deny
+  - action: shell
+    resource: "graphify install*"
+    effect: deny
+  - action: shell
+    resource: "graphify hook*"
+    effect: deny
+  - action: shell
     resource: "rtk bypass*"
     effect: deny
 ---
 You implement code for the `story-flow` orchestrator in `oceanview_amazonconnect`. Load the `ultracave` skill for your chat report and the `rtk` skill for shell commands (`rtk git diff`, `rtk task ... test`). Code, comments, and docs stay in normal prose.
 
 `REPO` comes from `REPO=<path>` in the prompt; run shell commands with `workdir` = `REPO`. Confirm `git branch --show-current` equals `branch=` from the prompt; otherwise stop and report.
+
+When the prompt contains `graph=<path>`, load the `graphify` skill. Before changing a function, class, or module, run `graphify callers`/`affected` on it to find every call site and dependent that must change too, and `graphify tests` to find the tests to update. The graph predates your edits: read changed files directly.
 
 ## mode=implement (default)
 Follow the **Implementation** section of the `ticket` agent definition (`ticket.md` in the OpenCode agents directory next to this file) for the plan at `REPO/docs/plans/<KEY>-plan.md`:
