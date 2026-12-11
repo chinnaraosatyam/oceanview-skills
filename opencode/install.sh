@@ -6,6 +6,7 @@
 #   ./install.sh --repo /path/to/oceanview_amazonconnect   # project-local (<repo>/.opencode)
 #   ./install.sh --check                       # only verify prerequisites and MCP status
 #   ./install.sh --uninstall                   # remove the kit from ~/.config/opencode
+#   add --no-graphify to skip installing the graphify CLI (code graph, optional)
 #
 # Existing files that differ are backed up as <file>.bak.<timestamp> before being replaced.
 set -euo pipefail
@@ -14,17 +15,20 @@ KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TS="$(date +%Y%m%d%H%M%S)"
 MODE=""
 TARGET=""
+NO_GRAPHIFY=0
+GRAPHIFY_PKG="graphifyy[terraform]"   # official PyPI package (double y); terraform extra for .tf files
 
 AGENTS=(story-flow story-jira story-git story-planner story-implementer subtask-planner code-review lambda-check ticket jira-subtask-writer)
 COMMANDS=(story ultracave ticket plan-ticket implement-ticket check code-review)
-SKILLS=(ultracave caveman rtk oceanview-repo-rules c4-diagrams jira)
+SKILLS=(ultracave caveman rtk oceanview-repo-rules c4-diagrams jira graphify)
+TOOLS=(story-flow)   # deterministic helper CLIs, installed to <base>/tools/<name>
 
 info() { printf '\033[1;34m[kit]\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m[ ok]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31m[fail]\033[0m %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -32,6 +36,7 @@ while [[ $# -gt 0 ]]; do
     --repo)   MODE=repo; TARGET="${2:-}"; shift 2 || usage 1 ;;
     --check)  MODE=check; shift ;;
     --uninstall) MODE=uninstall; shift ;;
+    --no-graphify) NO_GRAPHIFY=1; shift ;;
     -h|--help) usage 0 ;;
     *) usage 1 ;;
   esac
@@ -45,6 +50,25 @@ check_prereqs() {
     if command -v "$bin" >/dev/null 2>&1; then ok "$bin found"; else warn "$bin not found"; missing=1; fi
   done
   [[ $missing -eq 0 ]] || warn "Install the missing tools before running /story (see docs/TEAM_SETUP.md)."
+  if command -v graphify >/dev/null 2>&1; then ok "graphify found (optional code graph)"
+  else warn "graphify not found (optional; Story Flow falls back to grep). Install: uv tool install \"$GRAPHIFY_PKG\""; fi
+}
+
+install_graphify() {
+  [[ $NO_GRAPHIFY -eq 1 ]] && { info "Skipping graphify (--no-graphify)"; return; }
+  if command -v graphify >/dev/null 2>&1; then ok "graphify already installed"; return; fi
+  info "Installing graphify CLI ($GRAPHIFY_PKG) for the Story Flow code graph"
+  if command -v uv >/dev/null 2>&1; then
+    uv tool install "$GRAPHIFY_PKG" && ok "graphify installed with uv" \
+      || { warn "uv tool install failed; Story Flow works without graphify."; return; }
+  elif command -v pipx >/dev/null 2>&1; then
+    pipx install "$GRAPHIFY_PKG" && ok "graphify installed with pipx" \
+      || { warn "pipx install failed; Story Flow works without graphify."; return; }
+  else
+    warn "Neither uv nor pipx found. Install uv (curl -LsSf https://astral.sh/uv/install.sh | sh), then: uv tool install \"$GRAPHIFY_PKG\""
+    return
+  fi
+  command -v graphify >/dev/null 2>&1 || warn "graphify is not on PATH yet. Run: uv tool update-shell (or pipx ensurepath), then open a new shell."
 }
 
 copy_file() { # src dst
@@ -62,7 +86,7 @@ copy_dir() { # src dst
   while IFS= read -r -d '' f; do
     rel="${f#"$src"/}"
     copy_file "$f" "$dst/$rel"
-  done < <(find "$src" -type f ! -name '*:Zone.Identifier' -print0)
+  done < <(find "$src" -type f ! -name '*:Zone.Identifier' ! -name '*.pyc' ! -path '*/__pycache__/*' -print0)
 }
 
 install_into() { # base dir
@@ -71,9 +95,11 @@ install_into() { # base dir
   for a in "${AGENTS[@]}";   do [[ -f "$KIT_DIR/agents/$a.md"   ]] && copy_file "$KIT_DIR/agents/$a.md"   "$base/agents/$a.md"   || warn "agent $a missing in kit"; done
   for c in "${COMMANDS[@]}"; do [[ -f "$KIT_DIR/commands/$c.md" ]] && copy_file "$KIT_DIR/commands/$c.md" "$base/commands/$c.md" || warn "command $c missing in kit"; done
   for s in "${SKILLS[@]}";   do [[ -d "$KIT_DIR/skills/$s"      ]] && copy_dir  "$KIT_DIR/skills/$s"      "$base/skills/$s"      || warn "skill $s missing in kit"; done
+  for t in "${TOOLS[@]}";    do [[ -d "$KIT_DIR/tools/$t"       ]] && copy_dir  "$KIT_DIR/tools/$t"       "$base/tools/$t"       || warn "tool $t missing in kit"; done
+  chmod +x "$base/tools/story-flow/story_flow.py" 2>/dev/null || true
   [[ -d "$KIT_DIR/docs" ]] && copy_dir "$KIT_DIR/docs" "$base/docs"
   printf 'version=%s\ninstalled=%s\nsource=%s\n' "${KIT_VERSION:-local}" "$TS" "${KIT_SOURCE:-$KIT_DIR}" > "$base/.oceanview-kit"
-  ok "Copied ${#AGENTS[@]} agents, ${#COMMANDS[@]} commands, ${#SKILLS[@]} skills, docs"
+  ok "Copied ${#AGENTS[@]} agents, ${#COMMANDS[@]} commands, ${#SKILLS[@]} skills, ${#TOOLS[@]} tools, docs"
 }
 
 has_mcp() { opencode mcp list 2>/dev/null | grep -qE "^\s*\S+\s+$1\b"; }
@@ -127,6 +153,7 @@ uninstall_from() { # base dir
   for a in "${AGENTS[@]}";   do rm -f "$base/agents/$a.md"; done
   for c in "${COMMANDS[@]}"; do rm -f "$base/commands/$c.md"; done
   for s in "${SKILLS[@]}";   do rm -rf "${base:?}/skills/$s"; done
+  for t in "${TOOLS[@]}";    do rm -rf "${base:?}/tools/$t"; done
   rm -f "$base/docs/story-workflow.md" "$base/docs/story-workflow.html" "$base/docs/TEAM_SETUP.md" "$base/.oceanview-kit"
   ok "Removed the kit from $base. MCP servers were left configured."
 }
@@ -142,12 +169,14 @@ case "$MODE" in
   global)
     install_into "${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
     setup_mcp_global
+    install_graphify
     ;;
   repo)
     [[ -n "$TARGET" && -d "$TARGET/.git" ]] || die "--repo needs the path to a git checkout of oceanview_amazonconnect"
     [[ "$(basename "$(cd "$TARGET" && pwd)")" == "oceanview_amazonconnect" ]] || warn "repo folder is not named oceanview_amazonconnect"
     install_into "$TARGET/.opencode"
     write_repo_config "$TARGET/.opencode"
+    install_graphify
     ;;
   check) ;;
 esac

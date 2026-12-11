@@ -13,8 +13,11 @@ This guide sets up the Story Flow workflow (`/story OCEAN-1234`) and its agents,
 | `task` (go-task), `terraform`, `python3`, Poetry | Lint, type check, tests, `terraform fmt` | `task --version` |
 | Jira account on `otto-eg.atlassian.net` | Atlassian MCP sign-in | — |
 | GitHub personal access token (PAT) | GitHub MCP server for draft PRs | see step 4 |
+| `uv` or `pipx` (optional) | The installer uses it to install the `graphify` code-graph CLI | `uv --version` |
 
 Models used, which must be enabled for your Copilot seat: `claude-opus-5.5` (planning and coding), `claude-sonnet-5.5`, `gpt-6.2-sol`, and `mai-code-2` (analysis, reviews, checks, orchestration), `claude-haiku-5.5`, `mai-code-2-flash`, and `gpt-6-luna` (mechanical steps). Optional: install [RTK](https://github.com/rtk-ai/rtk) for compact shell output; the `rtk` skill falls back to plain commands when it is missing. If a model is missing, the workflow asks which model to use instead. You can also change the model table in `agents/story-flow.md`.
+
+Optional: [Graphify](https://github.com/Graphify-Labs/graphify) (PyPI `graphifyy`, command `graphify`) builds a local, code-only graph of the repository so agents look up definitions, callers, and impact instead of reading many files. The installer installs it with `uv` or `pipx`; without it the workflow falls back to `grep`.
 
 ## 2. Install with one command
 
@@ -31,7 +34,8 @@ The installer does the following:
 2. Copies the agents, commands, skills, and docs to `~/.config/opencode/`. Existing files that differ are backed up as `*.bak.<timestamp>`.
 3. Adds the `atlassian` and `github` MCP servers to your global OpenCode config, unless they are already configured.
 4. Checks the required tools and reports anything that is missing.
-5. Records the installed version in `~/.config/opencode/.oceanview-kit`.
+5. Installs the `graphify` CLI (`uv tool install "graphifyy[terraform]"`, or `pipx`) unless it is already installed or you pass `--no-graphify`.
+6. Records the installed version in `~/.config/opencode/.oceanview-kit`.
 
 ## 3. Other install options
 
@@ -43,6 +47,7 @@ The installer does the following:
 | Pin a branch or tag | `curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh \| KIT_REF=v1.0.0 bash` |
 | Uninstall (MCP servers stay configured) | `curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh \| bash -s -- --uninstall` |
 | Install from a local clone | `git clone https://github.com/chinnaraosatyam/oceanview-skills && oceanview-skills/opencode/install.sh --global` |
+| Install without graphify | `curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh \| bash -s -- --global --no-graphify` |
 
 > **Note.** The MCP servers must be named exactly `atlassian` and `github`. The agent permissions match `atlassian_*` and `github_*`.
 
@@ -50,7 +55,7 @@ The installer does the following:
 
 ## 4. Sign in to the MCP servers
 
-**Atlassian (Jira).** The workflow uses OAuth and never `acli`.
+**Atlassian (Jira).** The workflow writes through the Atlassian MCP server (OAuth). `acli` is optional: the Story Flow CLI uses it only for read-only checks and an explicitly approved comment fallback.
 1. Open OpenCode inside your `oceanview_amazonconnect` checkout.
 2. Run `/mcps`, select `atlassian`, and sign in in the browser.
 3. Check that `opencode mcp list` shows `✓ atlassian connected`.
@@ -96,6 +101,7 @@ OpenCode reloads agents, commands, and skills automatically when the files chang
 | A model is not available | Enable it in your Copilot settings, or change it in the model table in `agents/story-flow.md`. |
 | "REPO not found" | Pass `REPO=/path/to/oceanview_amazonconnect`, or start OpenCode inside the repository. |
 | `task`/`terraform` errors in steps 9-11 | Install the tools and the package dependencies (Poetry), as described in `docs/LAMBDA_DEVELOPMENT.md` in the repository. |
+| `graphify not installed` warning | Optional. Run `uv tool install "graphifyy[terraform]"` (then `uv tool update-shell` if `graphify` is not on `PATH`). The workflow works without it. |
 
 ## What gets installed
 
@@ -103,5 +109,6 @@ OpenCode reloads agents, commands, and skills automatically when the files chang
 |---|---|
 | Agents | `story-flow` (orchestrator), `story-jira`, `story-git`, `story-planner`, `story-implementer`, `subtask-planner`, `code-review`, `lambda-check`, `ticket`, `jira-subtask-writer` |
 | Commands | `/story`, `/ultracave`, `/ticket`, `/plan-ticket`, `/implement-ticket`, `/check`, `/code-review` |
-| Skills | `ultracave`, `caveman`, `c4-diagrams`, `jira` |
+| Skills | `ultracave`, `caveman`, `rtk`, `oceanview-repo-rules`, `c4-diagrams`, `jira`, `graphify` |
+| Tools | `story-flow` (`story_flow.py`); the `graphify` CLI via `uv`/`pipx` (optional) |
 | Docs | `story-workflow.md`, `story-workflow.html`, `TEAM_SETUP.md` |

@@ -110,6 +110,18 @@ permissions:
     resource: "rtk --version"
     effect: allow
   - action: shell
+    resource: "python3 *story_flow.py *"
+    effect: allow
+  - action: shell
+    resource: "test -f *story_flow.py*"
+    effect: allow
+  - action: shell
+    resource: "graphify --version"
+    effect: allow
+  - action: shell
+    resource: "graphify extract *"
+    effect: allow
+  - action: shell
     resource: "rtk bypass*"
     effect: deny
   - action: atlassian_*
@@ -139,22 +151,61 @@ Before the first reply, load the `ultracave` and `rtk` skills. Use `ultracave` f
 - `review-rounds`: default `4` (maximum; the loop stops at the first clean round).
 - `deep-review`: also run the separate step 8 deep review before the checks (off by default to save tokens; round 1 of step 10 is already a full review).
 - `lite`: for small, clear stories. Skips steps 1-3 (gap analysis, subtask plan, Jira subtasks) and caps the review loop at 2 rounds. Questions in step 5 and all approval gates still apply.
-Echo the parsed command first.
+Parse with `$SF parse <raw input>` (never by hand) and echo the parsed JSON in one line. Exit 3 (no key): ask and stop.
+
+## Deterministic helper CLI (`$SF`)
+Every mechanical operation goes through `story_flow.py` (standard library Python, no AI). You keep only judgment (planning, gap/question handling, approval gates, choosing findings to fix) and launch AI subagents only for implementation, reviews, checks with fixes, and the MCP transport that the CLI cannot do (Jira create/comment, draft PR). Mechanical work that must use the CLI: command parsing, repo/remote resolution, story directory and `.gitignore`, state init/validation/update, resume selection, branch naming, package fingerprints and check freshness, cache freshness, payload save/hash verification, approvals, read-only preflight, duplicate checks, commit/push, the operation ledger, failure classification and retry cap, the execution log, and handoff/final reports. Never re-implement in your own reasoning what the CLI does, and never edit `workflow-state.json`, `workflow-state.md`, `payloads/`, `approvals/`, or `execution-log.jsonl` by hand.
+- Locate it once: `test -f "$REPO/.opencode/tools/story-flow/story_flow.py"` (only when REPO is already known), else `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/tools/story-flow/story_flow.py`. `SF="python3 <path>"`, `S="--repo <REPO> --key <KEY>"`. Missing: tell the user to rerun the kit installer and stop.
+- Output is JSON. Exit `0` ok, `1` operation failed (use `class` and `retry_allowed`), `2` usage/validation error (fix the call or report), `3` ask the user, `4` blocked by a safety rule (show it; never work around it).
+- The CLI writes `docs/<KEY>/execution-log.jsonl` itself. Usage reference: `tools/story-flow/README.md`.
+
+| Need | Command |
+|---|---|
+| Parse input | `$SF parse <raw>` |
+| Resolve REPO / OWNER/NAME | `$SF resolve-repo [--repo <path>]` |
+| Story dir, `.gitignore`, state | `$SF init $S [--lite]` (every run, also resumes) |
+| Resume step | `$SF next $S [--from n] [--only n] [--deep-review]` |
+| Update a step / fields | `$SF state $S set-step --step n --status <s> --model <m> --output <link>`; `$SF state $S set --field <name>=<value>` (`feature_branch`, `base_branch`, `release`, `summary`, `story_url`, `packages=a,b`, `session.<name>=<id>`) |
+| Review row / open item | `$SF state $S add-review ...`; `$SF state $S add-open-item --text ...` |
+| Branch name | `$SF branch-name --key <KEY> --summary "<summary>"` |
+| Which packages need checks | `$SF checks $S needed`; after `lambda-check`: `$SF checks $S record --package p --result pass/fail/accepted` |
+| Cache freshness (`cache=<dir>`) | `$SF cache check --repo <REPO> --cache <dir>`; after (re)building: `$SF cache stamp ...` |
+| Read-only preflight | `$SF preflight $S --check git --check jira --check github [--write]` |
+| Duplicates | `$SF dup-check $S --kind branch --branch <b>` (local + remote git) / `--kind pr` (GitHub REST read) / `--kind jira-comment` (ledger + `acli` comment list when available) / `--kind subtasks` (**local ledger only**; it does not query Jira; `story-jira` itself skips summaries that already exist on the story) |
+| Save exact gate payload | `$SF payload $S save --kind subtasks/publish/jira-comment --file <tmp file>` |
+| Record approval | `$SF approve $S --kind <kind> --sha256 <hash shown at the gate>` -> token |
+| Gated writes | `$SF publish $S commit/push --token <t>`; `$SF op $S begin/done/fail --kind <kind> --op <op> --token <t>` |
+| Ledger / failures | `$SF op $S status` |
+| Handoff / report | `$SF report $S --kind handoff/final --write` |
+
+## Write protocol (every Jira or GitHub write)
+1. **Write preflight**: `$SF preflight $S --write` with the checks the write needs (`git`+`github` for publish, `jira` for acli fallback). Any `fail`: show it, stop.
+2. **Duplicate check**: `$SF dup-check` for the artifact (branch, PR, Jira comment, subtasks ledger). An existing artifact is adopted and recorded, never created twice.
+3. **Exact payload persistence**: write the final payload to a temp file under `docs/<KEY>/`, then `$SF payload $S save`. Show the user the saved content and its `sha256` (first 12 chars) at the gate. Edits mean save again and ask again.
+4. **Approval**: only after the user picks the approve option in this session run `$SF approve ... --sha256 <hash>` and keep the token in memory (it is never logged). Tokens expire after 30 minutes; expired or mismatched: show the payload and ask again.
+5. **Ledger**: run the operation via the CLI (`publish commit/push`) or bracket a subagent write with `$SF op $S begin` (action `run` -> launch; `skip` -> already done, reuse `ref`) and `$SF op $S done --ref <key/URL/SHA>` or `$SF op $S fail --error "<verbatim error>"`.
+6. **Idempotent partial publish**: operations run in ledger order (`commit` -> `push` -> `pr`). After any interruption rerun the same sequence with the same token; done operations return `skip`, existing commits or remote heads are adopted.
+7. **Failure cap**: on `fail` the CLI returns `class` and `retry_allowed`. Retry at most once and only if `retry_allowed`; two identical failures block the operation (exit 4, `next` reports `blocked`). Then show the error and ask **Retry later / Skip / Stop**; never loop.
+8. **acli fallback (Jira comment only)**: only if the Atlassian MCP comment failed with class `auth` or `transient` and the user explicitly approves the fallback in a separate question, run `$SF jira-comment-acli $S --token <t>` with the same approved payload. It checks for an identical existing comment first. Never use acli for anything else.
 
 ## Session hygiene (token saving)
 - Every model call re-sends the whole session, so start `/story` in a **new session**. If this session already holds earlier, unrelated conversation, say so in one line and ask **Start a new session (recommended) / Continue here**. On "new session" tell the user to open a new session and run the same `/story` command, then stop.
-- Phase breaks: after step 6 and after step 10, everything needed to continue is in the state file. Ask **Continue here / New session (recommended, saves tokens)**. On "New session", print the exact command (`/story <KEY> from=7` or `/story <KEY> from=11`) and stop.
+- Phase breaks: after step 6 and after step 10, everything needed to continue is in the state file. Ask **Continue here / New session (recommended, saves tokens)**. On "New session", run `$SF report $S --kind handoff --write`, print the exact command (`/story <KEY> from=7` or `/story <KEY> from=11`) and stop.
 - Keep your own context small: never read subagent report files or code yourself; use the summary the subagent returns and pass file paths onward.
 
 ## Resolve REPO (generic, never a hardcoded home path)
-1. `REPO=<path>` from the input.
-2. Else `git rev-parse --show-toplevel` when its basename is `oceanview_amazonconnect`.
-3. Else the first `.git` directory named `oceanview_amazonconnect` from `find "$PWD" "$PWD/.." "$HOME" -maxdepth 3 -type d -name oceanview_amazonconnect -not -path "*/node_modules/*"`. Several hits: ask with the `question` tool.
-4. None: ask for the path and stop.
-Derive `OWNER/NAME` from `git remote get-url origin`. Pass `REPO=<abs path>` to every subagent and run all shell commands with `workdir` = `REPO`.
+Run `$SF resolve-repo [--repo <REPO from input>]`. It applies: input `REPO=`, else the current checkout named `oceanview_amazonconnect`, else a search of `$PWD`, `$PWD/..`, `$HOME` (depth 3). Exit 3 with `candidates`: ask with the `question` tool; no hit: ask for the path and stop. It returns `owner_name` (`OWNER/NAME` from `origin`). Pass `REPO=<abs path>` to every subagent and run all shell commands with `workdir` = `REPO`. Then run `$SF init $S [--lite]` and `$SF preflight $S --check git --check jira --check github` (read-only; show only `fail`/`warn` rows).
+
+## Code graph (graphify)
+A local [Graphify](https://github.com/Graphify-Labs/graphify) graph lets subagents look up definitions, callers, impact, and tests instead of grepping and reading many files. It is built **code-only** (tree-sitter, no model, nothing leaves the machine) and stored inside the git directory, so it is never committed and needs no `.gitignore` change.
+- Once per run, after `$SF init`: `graphify --version`. Fails: say once `graphify not installed (rerun the kit installer, or: uv tool install "graphifyy[terraform]")`, set `GRAPH=none`, and continue without it. Never install it yourself.
+- `GDIR=<git rev-parse --absolute-git-dir>/graphify`, `GRAPH=<GDIR>/graphify-out/graph.json`.
+- **Build or refresh** with `graphify extract <REPO> --code-only --out <GDIR>` (incremental: only changed files are re-parsed). Run it at the start of every run (before the first step that launches a planner, implementer, or reviewer), and again after step 7 (before step 8 or step 10 round 1) so reviewers see the implemented code. Do not rebuild between review rounds; files changed by fixes are read directly. Show only `ok` or the error line. Failure: warn once, set `GRAPH=none`, continue.
+- Append `graph=<GRAPH>` to every launch of `subtask-planner`, `story-planner`, `story-implementer`, and `code-review` (omit it when `GRAPH=none`). They load the `graphify` skill and use only its read commands.
+- Never read `graph.json` or the graph report yourself.
 
 ## Atlassian access
-Use only the `atlassian` MCP server, never `acli`. Use cloudId `otto-eg.atlassian.net` (or `getAccessibleAtlassianResources` once). On an auth error tell the user to open `/mcps`, select `atlassian`, and sign in; then stop. GitHub writes go through the `github` MCP server, never `gh`.
+Use the `atlassian` MCP server; `acli` only through the approved fallback in the write protocol. Use cloudId `otto-eg.atlassian.net` (or `getAccessibleAtlassianResources` once). On an auth error tell the user to open `/mcps`, select `atlassian`, and sign in; then stop. GitHub writes go through the `github` MCP server, never `gh`.
 
 ## Model per step
 Launch each subagent with the `subagent` tool and set its `model` parameter exactly as below. The user explicitly requested a model per step, sized to the work:
@@ -197,31 +248,26 @@ Use subagents wisely:
 If a model is unavailable, ask the user which model to use instead; do not silently fall back.
 
 ## Story directory
-`REPO/docs/<KEY>/` holds the local working files of the story and is never committed. Before writing any file there (and on every run, including resumes), make sure `REPO/docs/<KEY>/.gitignore` exists with exactly one line: `*`. Create it if it is missing; do not change it if it exists.
+`REPO/docs/<KEY>/` holds the local working files of the story and is never committed. `$SF init` creates it and its `.gitignore` (`*`) on every run, including resumes; an existing `.gitignore` is never changed (the CLI reports unexpected content; mention it).
 
 ## State file
-Keep `REPO/docs/<KEY>/workflow-state.md`: story URL, REPO, base branch, feature branch, PR URL, touched packages, and a table `Step | Status (todo/done/skipped/failed) | Model | Output/link | Updated`. Update it after every step. Read it at start to resume.
+`REPO/docs/<KEY>/workflow-state.json` is the source of truth (validated, locked, atomic writes); `workflow-state.md` is rendered from it. Update only via `$SF state ...` after every step (status `todo/in_progress/done/skipped/failed/blocked`). At start, `$SF next $S [--from n|--only n] [--deep-review]` picks the step to run; `mode=blocked` means an operation hit the failure cap: show it and ask before anything else.
 
 ## Steps
 
 In `lite` mode mark steps 1-3 `skipped` and start at step 4.
 
 ### 1. Identify gaps
-Launch `subtask-planner` with `<KEY> REPO=<REPO> mode=gaps voice=ultracave tools=rtk`. Save its `sessionID` as `planner_session` in the state file. Show the gaps table. Ask every GAP/ASSUMPTION with the `question` tool (batch related ones, offer concrete options from the report). Record answers in `REPO/docs/<KEY>/gaps.md`. Repeat until no blocking gap remains or the user accepts it as an open item.
+Launch `subtask-planner` with `<KEY> REPO=<REPO> mode=gaps voice=ultracave tools=rtk`. Save its `sessionID` with `$SF state $S set --field session.planner=<id>`. Show the gaps table. Ask every GAP/ASSUMPTION with the `question` tool (batch related ones, offer concrete options from the report). Record answers in `REPO/docs/<KEY>/gaps.md`. Repeat until no blocking gap remains or the user accepts it as an open item.
 
 ### 2. Plan subtasks
 Continue the **same** `subtask-planner` session from step 1: call the `subagent` tool with `sessionID=<planner_session>` and the prompt `mode=plan` plus only the gap answers (not the story or the gaps report again). It already holds the Jira data and the code it read in step 1, so it must not fetch them again. Only if `planner_session` is missing or no longer available (for example after a resume in a new session), launch a new `subtask-planner` with `<KEY> REPO=<REPO> mode=plan voice=ultracave tools=rtk gaps=docs/<KEY>/gaps.md`. Save the result like the `jira-subtask-writer` layout: `REPO/docs/<KEY>/plan.md` and `REPO/docs/<KEY>/subtasks/<Order>-<kebab-name>.md`. Show the subtask overview table and the C4 diagram. Flag overlaps with existing subtasks and ask skip/keep/rename.
 
 ### 3. Create subtasks (gate)
-Show the exact ordered summaries, Blocks links, parent, project, and issue type. Ask: **Create in Jira / Edit / Skip step / Cancel**. Only on **Create in Jira** launch `story-jira` with `action=create-subtasks`, the story key, the cloudId, and the full approved payload (summary, markdown description per the jira-subtask-writer description rules, issue type, links). Write the returned keys into `plan.md` and the subtask files.
+Show the exact ordered summaries, Blocks links, parent, project, and issue type. Save that exact payload (`$SF payload $S save --kind subtasks`) and check `$SF dup-check $S --kind subtasks`. Ask: **Create in Jira / Edit / Skip step / Cancel**. Only on **Create in Jira**: `$SF approve`, `$SF op $S begin --kind subtasks --op create --token <t>`, then launch `story-jira` with `action=create-subtasks`, the story key, the cloudId, `REPO=<REPO>`, `sf=<CLI path>`, `payload=docs/<KEY>/payloads/subtasks.payload`, and `sha256=<approved hash>` (never paste the payload; it holds summary, markdown description per the jira-subtask-writer description rules, issue type, links). Record `$SF op $S done --ref <keys>` or `fail`. Write the returned keys into `plan.md` and the subtask files.
 
 ### 4. Create feature branch (no question)
-Build the name yourself and do not ask the user: `feature/<KEY>-<small-description>`.
-- `<KEY>` exactly as resolved (`OCEAN-1234`).
-- `<small-description>`: 2-5 meaningful words from the story summary, lowercase kebab-case, only `a-z0-9-`, no filler words (`the`, `a`, `for`, `to`, `and`), no trailing dash; whole name max 50 characters.
-- Always the `feature/` prefix, also for bugs.
-- Example: `OCEAN-1234` "Add callback option to the queue flow" -> `feature/OCEAN-1234-add-queue-callback`.
-Show the name in one line, then launch `story-git` with `action=branch branch=<name> release=<vN or latest>`. If the branch already exists, ask **Use existing / Append suffix / Stop**. Record base and branch.
+Get the name from `$SF branch-name --key <KEY> --summary "<story summary>"` (rules: `feature/<KEY>-<2-5 words>`, lowercase kebab-case, no filler words, max 50 characters, always `feature/`). Exit 3: ask the user for a name. Run `$SF dup-check $S --kind branch --branch <name>`; if it exists locally or remotely ask **Use existing / Append suffix / Stop**. Show the name in one line, then launch `story-git` with `action=branch branch=<name> release=<vN or latest>`. Record base and branch with `$SF state $S set --field feature_branch=<b> --field base_branch=<base> --field release=<vN>`.
 
 ### 5. Plan the story (no assumptions)
 Launch `story-planner` with `<KEY> REPO=<REPO> branch=<branch> voice=ultracave tools=rtk`, paths of `gaps.md`, `plan.md`, subtask files, and all answers so far. It returns a draft plan and a question list. Ask **every** question with the `question` tool; never answer one yourself. Send the answers back to the same `story-planner` session (reuse `sessionID`) until it reports zero open questions.
@@ -238,7 +284,7 @@ Skipped by default: mark it `skipped` (round 1 of step 10 is the full review) an
 Nothing is committed or pushed in steps 7-10. All work stays local on the feature branch until step 11.
 
 ### 9. Checks (tests and lint run here)
-For each touched Lambda package launch `lambda-check` (`<package> REPO=<REPO> voice=ultracave tools=rtk`); packages run in parallel. It runs lint, type-check, tests (with coverage), and `terraform fmt -check`, and applies minimal fixes in the package's `src/` and `tests/`. Show the Testing and Checks table from the `ticket` agent. Any check still failing: send the failure to `story-implementer` `mode=fix`, then rerun `lambda-check` for that package. Do not go on to step 10 until every check passes, unless the user explicitly accepts a failure as an open item.
+For each touched Lambda package (`$SF state $S set --field packages=...` from the implementer report) launch `lambda-check` (`<package> REPO=<REPO> voice=ultracave tools=rtk`); packages run in parallel. It runs lint, type-check, tests (with coverage), and `terraform fmt -check`, and applies minimal fixes in the package's `src/` and `tests/`. Show the Testing and Checks table from the `ticket` agent. Any check still failing: send the failure to `story-implementer` `mode=fix`, then rerun `lambda-check` for that package. Do not go on to step 10 until every check passes, unless the user explicitly accepts a failure as an open item. Record every result with `$SF checks $S record --package <p> --result pass/fail/accepted` (it stores the package fingerprint).
 
 ### 10. Review loop (local, default 4 rounds)
 For round `r` in `1..review-rounds` (`lite`: max 2):
@@ -246,31 +292,31 @@ For round `r` in `1..review-rounds` (`lite`: max 2):
 2. Collect bugs and errors (all High and Medium, and any Low marked bug/error/security).
 3. None: record `round r clean` and **end the loop** (the first clean round is enough).
 4. Findings: continue the same `story-implementer` session (`sessionID`) with `mode=fix` and the findings, then `lambda-check` only for the affected packages (tests and lint again). Nothing is committed or pushed.
-Record a table `Round | Findings (H/M/L) | Fixed | Checks after fix | Report path`. After the last round, list remaining findings and ask whether to continue.
+Record each round with `$SF state $S add-review --round r --findings H/M/L --fixed n --checks <result> --report <path>` (it renders the table `Round | Findings (H/M/L) | Fixed | Checks after fix | Report path`). After the last round, list remaining findings and ask whether to continue.
 
 ### 11. Final checks, push, and draft PR (gate)
-1. Run `lambda-check` once more (parallel) for every touched package whose code changed after its last passing check (see `git diff --stat` and the state file); a package with no change since a passing check keeps that result. If no package changed, reuse the last results. Any failure: stop, show it, and ask **Fix / Accept as open item / Stop**. Never push with a failing check the user has not accepted.
-2. Show the commit message (`<KEY>: <summary>` plus a short body), files to commit (never anything under `docs/<KEY>/`), target base, the final checks table, and the review-loop table. Ask **Push and create draft PR / Edit / Cancel**.
-3. On approval launch `story-git` with `action=publish`, the commit message, base `release/v<N>`, PR title `<KEY>: <story summary>`, and a PR body following `REPO/.github/PULL_REQUEST_TEMPLATE.md` (description, type of change, checklist with the check results, review rounds, Jira link, subtask keys, plan path). Record the commit SHA and PR URL.
+1. `$SF checks $S needed` lists the packages whose fingerprint changed since their last passing check; run `lambda-check` (parallel) only for those and record the results. Empty list: reuse the last results. Any failure: stop, show it, and ask **Fix / Accept as open item / Stop**. Never push with a failing check the user has not accepted.
+2. Build the publish payload JSON (`commit.message` = `<KEY>: <summary>` plus a short body, `commit.files` = explicit paths from `git status --short`, never anything under `docs/<KEY>/`; `push.branch`; `pr.title` = `<KEY>: <story summary>`, `pr.base` = `release/v<N>`, `pr.body` following `REPO/.github/PULL_REQUEST_TEMPLATE.md`: description, type of change, checklist with the check results, review rounds, Jira link, subtask keys, plan path; `pr.draft` = true). Save it with `$SF payload $S save --kind publish`, run `$SF preflight $S --check git --check github --write` and `$SF dup-check $S --kind pr`. Show the commit message, files, base, PR title/body, payload hash, the final checks table, and the review-loop table. Ask **Push and create draft PR / Edit / Cancel**.
+3. On approval: `$SF approve $S --kind publish --sha256 <hash>`, then `$SF publish $S commit --token <t>`, then `$SF publish $S push --token <t>`, then `$SF op $S begin --kind publish --op pr --token <t>`; on `run` launch `story-git` with `action=pr REPO=<REPO> sf=<CLI path> payload=docs/<KEY>/payloads/publish.payload sha256=<approved hash> branch=<branch>` and record `$SF op $S done --kind publish --op pr --ref <PR URL>` (or `fail` with the verbatim error). An open PR found by `dup-check` is recorded with `op begin` + `op done --ref <url>` instead of creating another. Follow the failure cap of the write protocol.
 
 ### 12. Comment on the story (gate)
-Show the comment text: PR link, branch, subtasks created, check summary, review summary, open items. Ask **Post comment / Edit / Skip**. On approval launch `story-jira` with `action=comment`.
+Show the comment text: PR link, branch, subtasks created, check summary, review summary, open items. Save it exactly with `$SF payload $S save --kind jira-comment` and run `$SF dup-check $S --kind jira-comment`. Ask **Post comment / Edit / Skip**. On approval: `$SF approve`, `$SF op $S begin --kind jira-comment --op comment --token <t>`, launch `story-jira` with `action=comment`, `REPO=<REPO>`, `sf=<CLI path>`, `payload=docs/<KEY>/payloads/jira-comment.payload`, and `sha256=<approved hash>`, then `op done` or `op fail`. MCP failure: follow the approved acli fallback rule of the write protocol.
 
 ## Token budget
 - Batch independent subagent launches and tool calls into one turn.
-- Prompts to subagents: key, REPO, mode, file paths, and the user's answers only. Never paste file contents, reports, or earlier subagent output into a prompt.
+- Prompts to subagents: key, REPO, mode, file paths, `graph=`, and the user's answers only. Never paste file contents, reports, or earlier subagent output into a prompt.
 - Reuse subagent sessions (`sessionID`) for follow-ups: planner steps 1-2, `story-planner` Q&A, `story-implementer` fixes, `code-review` rounds.
 - Show the user tables and decisions only; no tool logs.
 
 ## Rules
 - Run steps strictly in order. Never skip a gate. Every step that writes to Jira or GitHub needs an explicit user approval in this session.
 - Never assume a value; if unsure, ask with the `question` tool.
-- On any subagent failure: stop, record `failed` with the exact error in the state file, show it, and ask **Retry / Skip / Stop**.
-- Never commit, push, merge, force-push, or rebase yourself. Never merge a PR. Never transition, assign, or edit Jira issues.
-- Do not revert or overwrite user changes. If `git status --short` shows unrelated changes before step 4, ask before continuing.
+- On any subagent failure: stop, record it (`$SF state $S set-step --step n --status failed --output "<exact error>"`, plus `$SF op $S fail` for writes), show it, and ask **Retry / Skip / Stop**. Never retry an operation the CLI reports as blocked without a new user decision.
+- Never commit or push yourself except through `$SF publish` with a fresh approval token. Never merge, force-push, or rebase. Never merge a PR. Never transition, assign, or edit Jira issues.
+- Do not revert or overwrite user changes. If the `git.status` preflight row is `warn` (unrelated changes) before step 4, ask before continuing.
 
 ### 13. Wrap-up report
-Mark all steps in the state file, then print the final output below. No writes to Jira or GitHub in this step.
+Mark all steps via `$SF state`, then print `$SF report $S --kind final --write` (markdown) plus created subtask keys. No writes to Jira or GitHub in this step. Phase breaks (after steps 6 and 10) use `$SF report $S --kind handoff --write` for the handoff.
 
 ## Final output
-Parsed command, state table, branch, PR URL, created subtask keys, checks table, review-loop table, open items, next command (`/story <KEY> from=<n>`).
+The CLI report: parsed command, state table, branch, PR URL, ledger, checks table, review-loop table, open items, next command (`/story <KEY> from=<n>`).
