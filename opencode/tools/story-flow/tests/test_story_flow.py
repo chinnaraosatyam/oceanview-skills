@@ -1,0 +1,314 @@
+"""Tests for story_flow.py. Run: python3 -m unittest discover -s opencode/tools/story-flow/tests"""
+
+import contextlib
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import story_flow as sf  # noqa: E402
+
+KEY = "OCEAN-1234"
+HAS_GIT = shutil.which("git") is not None
+
+
+def cli(*argv: str, stdin: bytes | None = None) -> tuple[int, dict]:
+    out = io.StringIO()
+    old_stdin = sys.stdin
+    if stdin is not None:
+        sys.stdin = io.TextIOWrapper(io.BytesIO(stdin))
+    try:
+        with contextlib.redirect_stdout(out):
+            code = sf.main(list(argv))
+    finally:
+        sys.stdin = old_stdin
+    return code, json.loads(out.getvalue())
+
+
+def sh(cwd: Path, *cmd: str) -> str:
+    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class ParseTests(unittest.TestCase):
+    def test_parse_normalises_key_and_flags(self) -> None:
+        r = sf.parse_command("/story OCEAN -1234 lite from=5 release=7 review-rounds=4")
+        self.assertEqual(r["key"], KEY)
+        self.assertTrue(r["lite"])
+        self.assertEqual(r["from"], 5)
+        self.assertEqual(r["release"], "v7")
+        self.assertEqual(r["review_rounds"], 2)
+
+    def test_parse_url(self) -> None:
+        self.assertEqual(sf.parse_command("https://otto-eg.atlassian.net/browse/OCEAN-77")["key"], "OCEAN-77")
+
+    def test_parse_missing_key_needs_question(self) -> None:
+        with self.assertRaises(sf.CliError) as ctx:
+            sf.parse_command("lite")
+        self.assertEqual(ctx.exception.code, 3)
+
+    def test_parse_rejects_from_and_only(self) -> None:
+        with self.assertRaises(sf.CliError):
+            sf.parse_command("OCEAN-1 from=2 only=3")
+
+    def test_remote_parsing(self) -> None:
+        self.assertEqual(sf.parse_remote("git@github.com:otto-ec/oceanview_amazonconnect.git"), "otto-ec/oceanview_amazonconnect")
+        self.assertEqual(sf.parse_remote("https://github.com/o/n"), "o/n")
+
+    def test_branch_name(self) -> None:
+        name = sf.branch_name(KEY, "Add callback option to the queue flow")
+        self.assertEqual(name, "feature/OCEAN-1234-add-callback-option-queue-flow")
+        self.assertLessEqual(len(name), 50)
+        self.assertRegex(name, r"^feature/OCEAN-1234-[a-z0-9-]+[a-z0-9]$")
+
+
+class FailureTests(unittest.TestCase):
+    def test_classification(self) -> None:
+        self.assertEqual(sf.classify_failure("HTTP 401 Unauthorized"), "auth")
+        self.assertEqual(sf.classify_failure("! [rejected] (non-fast-forward)"), "conflict")
+        self.assertEqual(sf.classify_failure("Connection reset by peer"), "transient")
+        self.assertEqual(sf.classify_failure("field summary is required"), "validation")
+        self.assertEqual(sf.classify_failure("boom"), "unknown")
+
+    def test_two_identical_failures_block(self) -> None:
+        state = {"failures": {}}
+        first = sf.record_failure(state, "publish.push", "timeout after 30s at 10:01")
+        self.assertTrue(first["retry_allowed"])
+        second = sf.record_failure(state, "publish.push", "timeout after 31s at 10:02")
+        self.assertTrue(second["blocked"])
+        self.assertFalse(second["retry_allowed"])
+
+    def test_different_failure_resets_count(self) -> None:
+        state = {"failures": {}}
+        sf.record_failure(state, "x", "timeout")
+        self.assertEqual(sf.record_failure(state, "x", "connection refused")["identical_count"], 1)
+
+
+@unittest.skipUnless(HAS_GIT, "git required")
+class StoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.remote = self.tmp / "remote.git"
+        self.repo = self.tmp / "oceanview_amazonconnect"
+        sh(self.tmp, "git", "init", "-q", "--bare", str(self.remote))
+        self.repo.mkdir()
+        sh(self.repo, "git", "init", "-q", "-b", "main")
+        sh(self.repo, "git", "config", "user.email", "t@example.com")
+        sh(self.repo, "git", "config", "user.name", "Test")
+        sh(self.repo, "git", "remote", "add", "origin", str(self.remote))
+        pkg = self.repo / "lambdas" / "packages" / "demo" / "src"
+        pkg.mkdir(parents=True)
+        (pkg / "app.py").write_text("x = 1\n")
+        sh(self.repo, "git", "add", ".")
+        sh(self.repo, "git", "commit", "-q", "-m", "init")
+        sh(self.repo, "git", "push", "-q", "origin", "main")
+        sh(self.repo, "git", "checkout", "-q", "-b", "feature/OCEAN-1234-demo")
+        self.base = ("--repo", str(self.repo), "--key", KEY)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp)
+
+    def test_init_creates_gitignore_state_and_log(self) -> None:
+        code, r = cli("init", *self.base, "--lite")
+        self.assertEqual(code, 0)
+        story_dir = self.repo / "docs" / KEY
+        self.assertEqual((story_dir / ".gitignore").read_text(), "*\n")
+        state = json.loads((story_dir / "workflow-state.json").read_text())
+        self.assertEqual(state["steps"]["1"]["status"], "skipped")
+        self.assertIn("| 4 | Feature branch | todo |", (story_dir / "workflow-state.md").read_text())
+        self.assertTrue((story_dir / "execution-log.jsonl").exists())
+        code, r = cli("init", *self.base)
+        self.assertEqual(r["state"], "existing")
+
+    def test_existing_gitignore_left_unchanged(self) -> None:
+        story_dir = self.repo / "docs" / KEY
+        story_dir.mkdir(parents=True)
+        (story_dir / ".gitignore").write_text("custom\n")
+        _, r = cli("init", *self.base)
+        self.assertEqual(r["gitignore"], "unexpected-content-left-unchanged")
+        self.assertEqual((story_dir / ".gitignore").read_text(), "custom\n")
+
+    def test_next_step_and_set_step(self) -> None:
+        cli("init", *self.base)
+        _, r = cli("next", *self.base)
+        self.assertEqual(r["step"], 1)
+        for n in range(1, 8):
+            cli("state", *self.base, "set-step", "--step", str(n), "--status", "done")
+        _, r = cli("next", *self.base)
+        self.assertEqual(r["step"], 9)  # step 8 skipped without deep-review
+        _, r = cli("next", *self.base, "--deep-review")
+        self.assertEqual(r["step"], 8)
+
+    def test_invalid_state_rejected(self) -> None:
+        cli("init", *self.base)
+        path = self.repo / "docs" / KEY / "workflow-state.json"
+        data = json.loads(path.read_text())
+        data["steps"]["3"]["status"] = "bogus"
+        path.write_text(json.dumps(data))
+        code, r = cli("state", *self.base, "validate")
+        self.assertEqual(code, 2)
+        self.assertIn("errors", r)
+
+    def test_checks_needed_follows_fingerprint(self) -> None:
+        cli("init", *self.base)
+        cli("state", *self.base, "set", "--field", "packages=demo")
+        _, r = cli("checks", *self.base, "needed")
+        self.assertEqual(r["needed"], ["demo"])
+        cli("checks", *self.base, "record", "--result", "pass")
+        _, r = cli("checks", *self.base, "needed")
+        self.assertEqual(r["needed"], [])
+        (self.repo / "lambdas/packages/demo/src/__pycache__").mkdir()
+        (self.repo / "lambdas/packages/demo/src/__pycache__/a.pyc").write_bytes(b"x")
+        _, r = cli("checks", *self.base, "needed")
+        self.assertEqual(r["needed"], [])
+        (self.repo / "lambdas/packages/demo/src/app.py").write_text("x = 2\n")
+        _, r = cli("checks", *self.base, "needed")
+        self.assertEqual(r["needed"], ["demo"])
+
+    def test_cache_freshness(self) -> None:
+        cache = self.tmp / "cache"
+        cli_out = cli("cache", "stamp", "--repo", str(self.repo), "--cache", str(cache), "--package", "demo")
+        self.assertEqual(cli_out[0], 0)
+        self.assertTrue(cli("cache", "check", "--repo", str(self.repo), "--cache", str(cache))[1]["fresh"])
+        (self.repo / "lambdas/packages/demo/src/app.py").write_text("x = 3\n")
+        self.assertEqual(cli("cache", "check", "--repo", str(self.repo), "--cache", str(cache))[1]["stale"], ["demo"])
+
+    def _approved_publish(self) -> tuple[str, str]:
+        cli("init", *self.base)
+        (self.repo / "lambdas/packages/demo/src/app.py").write_text("x = 5\n")
+        payload = json.dumps({
+            "commit": {"message": f"{KEY}: demo change", "files": ["lambdas/packages/demo/src/app.py"]},
+            "push": {"branch": "feature/OCEAN-1234-demo"},
+            "pr": {"title": f"{KEY}: demo", "base": "main", "body": "body"},
+        }).encode()
+        _, saved = cli("payload", *self.base, "save", "--kind", "publish", stdin=payload)
+        _, appr = cli("approve", *self.base, "--kind", "publish", "--sha256", saved["sha256"])
+        return saved["sha256"], appr["token"]
+
+    def test_publish_requires_approval(self) -> None:
+        cli("init", *self.base)
+        cli("payload", *self.base, "save", "--kind", "publish", stdin=b'{"x":1}')
+        code, r = cli("publish", *self.base, "commit", "--token", "nope")
+        self.assertEqual(code, 4)
+        self.assertIn("no approval", r["error"])
+
+    def test_approval_rejects_wrong_hash_and_tampering(self) -> None:
+        digest, token = self._approved_publish()
+        code, _ = cli("approve", *self.base, "--kind", "publish", "--sha256", "0" * 64)
+        self.assertEqual(code, 4)
+        path = self.repo / "docs" / KEY / "payloads" / "publish.payload"
+        path.write_bytes(path.read_bytes() + b" ")
+        code, r = cli("publish", *self.base, "commit", "--token", token)
+        self.assertEqual(code, 4)
+        self.assertIn("hash mismatch", r["error"])
+
+    def test_resaving_payload_resets_approval(self) -> None:
+        _, token = self._approved_publish()
+        _, r = cli("payload", *self.base, "save", "--kind", "publish", stdin=b'{"other":1}')
+        self.assertTrue(r["approval_reset"])
+        code, _ = cli("publish", *self.base, "commit", "--token", token)
+        self.assertEqual(code, 4)
+
+    def test_publish_commit_push_pr_idempotent(self) -> None:
+        _, token = self._approved_publish()
+        code, r = cli("publish", *self.base, "commit", "--token", token)
+        self.assertEqual((code, r["action"]), (0, "done"))
+        _, again = cli("publish", *self.base, "commit", "--token", token)
+        self.assertEqual(again["action"], "skip")
+        self.assertEqual(sh(self.repo, "git", "rev-list", "--count", "HEAD"), "2")
+        code, r = cli("op", *self.base, "begin", "--kind", "publish", "--op", "pr", "--token", token)
+        self.assertEqual(code, 4)  # push must be done first
+        code, r = cli("publish", *self.base, "push", "--token", token)
+        self.assertEqual((code, r["action"]), (0, "done"))
+        self.assertEqual(cli("publish", *self.base, "push", "--token", token)[1]["action"], "skip")
+        code, r = cli("op", *self.base, "begin", "--kind", "publish", "--op", "pr", "--token", token)
+        self.assertEqual(r["action"], "run")
+        cli("op", *self.base, "done", "--kind", "publish", "--op", "pr", "--ref", "https://github.com/o/n/pull/1")
+        state = json.loads((self.repo / "docs" / KEY / "workflow-state.json").read_text())
+        self.assertEqual(state["pr_url"], "https://github.com/o/n/pull/1")
+        self.assertEqual(cli("op", *self.base, "begin", "--kind", "publish", "--op", "pr", "--token", token)[1]["action"], "skip")
+
+    def test_commit_adopts_existing_commit_after_partial_run(self) -> None:
+        _, token = self._approved_publish()
+        sh(self.repo, "git", "commit", "-q", "-am", f"{KEY}: demo change")
+        _, r = cli("publish", *self.base, "commit", "--token", token)
+        self.assertEqual(r["action"], "adopted-existing")
+
+    def test_commit_refuses_story_dir_and_wrong_branch(self) -> None:
+        cli("init", *self.base)
+        payload = json.dumps({"commit": {"message": "m", "files": [f"docs/{KEY}/plan.md"]},
+                              "push": {"branch": "feature/OCEAN-1234-demo"}}).encode()
+        _, saved = cli("payload", *self.base, "save", "--kind", "publish", stdin=payload)
+        _, appr = cli("approve", *self.base, "--kind", "publish", "--sha256", saved["sha256"])
+        code, r = cli("publish", *self.base, "commit", "--token", appr["token"])
+        self.assertEqual(code, 4)
+        self.assertIn("not allowed", r["error"])
+
+    def test_push_never_forces_on_divergence(self) -> None:
+        _, token = self._approved_publish()
+        cli("publish", *self.base, "commit", "--token", token)
+        other = self.tmp / "other"
+        sh(self.tmp, "git", "clone", "-q", str(self.remote), str(other))
+        sh(other, "git", "checkout", "-q", "-b", "feature/OCEAN-1234-demo")
+        sh(other, "git", "-c", "user.email=o@x", "-c", "user.name=o", "commit", "-q", "--allow-empty", "-m", "theirs")
+        sh(other, "git", "push", "-q", "origin", "feature/OCEAN-1234-demo")
+        code, r = cli("publish", *self.base, "push", "--token", token)
+        self.assertEqual((code, r["class"]), (1, "conflict"))
+        cli("publish", *self.base, "push", "--token", token)
+        code, r = cli("publish", *self.base, "push", "--token", token)
+        self.assertEqual(code, 4)
+        self.assertIn("blocked", r["error"])
+        _, nxt = cli("next", *self.base)
+        self.assertEqual(nxt["mode"], "blocked")
+
+    def test_op_fail_cap_via_cli(self) -> None:
+        cli("init", *self.base)
+        _, saved = cli("payload", *self.base, "save", "--kind", "jira-comment", stdin=b"PR: https://x\n")
+        _, appr = cli("approve", *self.base, "--kind", "jira-comment", "--sha256", saved["sha256"])
+        args = ("op", *self.base)
+        cli(*args, "begin", "--kind", "jira-comment", "--op", "comment", "--token", appr["token"])
+        _, r = cli(*args, "fail", "--kind", "jira-comment", "--op", "comment", "--error", "HTTP 503")
+        self.assertTrue(r["retry_allowed"])
+        cli(*args, "begin", "--kind", "jira-comment", "--op", "comment", "--token", appr["token"])
+        _, r = cli(*args, "fail", "--kind", "jira-comment", "--op", "comment", "--error", "HTTP 503")
+        self.assertTrue(r["blocked"])
+
+    def test_dup_check_branch_and_preflight(self) -> None:
+        cli("init", *self.base)
+        _, r = cli("dup-check", *self.base, "--kind", "branch", "--branch", "feature/OCEAN-1234-demo")
+        self.assertTrue(r["local"])
+        self.assertFalse(r["remote"])
+        code, r = cli("preflight", *self.base, "--check", "git", "--write")
+        self.assertEqual(code, 0, r)
+        sh(self.repo, "git", "checkout", "-q", "main")
+        code, r = cli("preflight", *self.base, "--check", "git", "--write")
+        self.assertEqual(code, 4)
+
+    def test_dup_check_subtasks_is_local_only(self) -> None:
+        cli("init", *self.base)
+        _, r = cli("dup-check", *self.base, "--kind", "subtasks")
+        self.assertEqual(r["scope"], "local-ledger-only")
+        self.assertFalse(r["remote_checked"])
+
+    def test_report_and_review_rows(self) -> None:
+        cli("init", *self.base)
+        cli("state", *self.base, "add-review", "--round", "1", "--findings", "1/2/0", "--fixed", "3", "--checks", "pass")
+        cli("state", *self.base, "add-open-item", "--text", "Follow-up X")
+        _, r = cli("report", *self.base, "--kind", "handoff", "--write")
+        self.assertIn("| 1 | 1/2/0 | 3 | pass | - |", r["markdown"])
+        self.assertIn(f"/story {KEY} from=1", r["markdown"])
+        self.assertTrue((self.repo / "docs" / KEY / "handoff.md").exists())
+
+    def test_log_excludes_tokens(self) -> None:
+        _, token = self._approved_publish()
+        cli("publish", *self.base, "commit", "--token", token)
+        self.assertNotIn(token, (self.repo / "docs" / KEY / "execution-log.jsonl").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
