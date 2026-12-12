@@ -1,5 +1,5 @@
 ---
-description: "Git and GitHub helper for the story-flow workflow. action=branch creates feature/<KEY>-<name> from the latest origin/release/vN; action=publish commits, pushes, and opens a draft PR via the GitHub MCP server; action=sync commits and pushes follow-up fixes. Never force-pushes or merges."
+description: "Git and GitHub helper for the story-flow workflow. action=branch creates feature/<KEY>-<name> from the latest origin/release/vN; action=pr opens a draft PR from an approved payload file (commit/push already done by the story_flow.py CLI); action=publish commits, pushes, and opens a draft PR via the GitHub MCP server; action=sync commits and pushes follow-up fixes. Never force-pushes or merges."
 mode: subagent
 hidden: true
 model: github-copilot/mai-code-2-flash#low
@@ -152,6 +152,9 @@ permissions:
   - action: shell
     resource: "rtk bypass*"
     effect: deny
+  - action: shell
+    resource: "python3 *story_flow.py payload * verify *"
+    effect: allow
   - action: github_*
     resource: "*"
     effect: deny
@@ -186,6 +189,13 @@ Return: `base`, `branch`, base commit SHA.
 4. `git push -u origin <branch>`.
 5. `list_pull_requests` for `head=<OWNER>:<branch>`; if one exists return it. Else `create_pull_request` with `owner`, `repo`, `title`, `body`, `head=<branch>`, `base=release/v<N>`, `draft=true`.
 Return: commit SHA, PR number, PR URL.
+
+## action=pr
+Used when the orchestrator already committed and pushed through the `story_flow.py` CLI. Do not commit or push.
+1. Run `python3 <sf> payload --repo <REPO> --key <KEY> verify --kind publish`. Non-zero exit or `sha256` different from `sha256=`: return `BLOCKED: payload hash mismatch` and stop. Then read `payload=<path>` once; use its `pr.title`, `pr.body`, `pr.base`, and `push.branch` exactly as written.
+2. Confirm `git rev-parse --abbrev-ref HEAD` equals `push.branch`.
+3. `list_pull_requests` for `head=<OWNER>:<branch>`; if one exists return it with `existing=true`. Else `create_pull_request` with `owner`, `repo`, `title`, `body`, `head=<branch>`, `base=<pr.base>`, `draft=true`.
+Return: PR number, PR URL, `existing` true/false. On error return it verbatim.
 
 ## action=sync
 Same as publish steps 1-4 with the given message. No new PR. Nothing to commit: return `clean`.

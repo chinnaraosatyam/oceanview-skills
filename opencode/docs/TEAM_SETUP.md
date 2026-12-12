@@ -1,37 +1,53 @@
 # Team Setup: OceanView OpenCode Kit (Story Flow)
 
-This guide sets up the Story Flow workflow (`/story OCEAN-1234`) and its agents, commands, and skills on a new machine. It takes about 10 minutes.
+This guide sets up the Story Flow workflow (`/story OCEAN-1234`) and its agents, commands, and skills. Allow extra time for dependency installation, sign-in, and the initial code graph.
 
-## 1. Prerequisites
+## 1. Before you run `install.sh`
 
-| Tool | Why | Check |
-|---|---|---|
-| OpenCode v2.3+ | Runs the agents | `opencode --version` |
-| GitHub Copilot subscription with access to the models below | Every step runs on a `github-copilot/*` model | `/models` in OpenCode |
-| Git with SSH access to `otto-ec/oceanview_amazonconnect` | Branch and push | `git ls-remote origin` |
-| A local clone named `oceanview_amazonconnect` (any path) | The agents find the repository by its name | — |
-| `task` (go-task), `terraform`, `python3`, Poetry | Lint, type check, tests, `terraform fmt` | `task --version` |
-| Jira account on `otto-eg.atlassian.net` | Atlassian MCP sign-in | — |
-| GitHub personal access token (PAT) | GitHub MCP server for draft PRs | see step 4 |
+### Required for the installer
 
-Models used, which must be enabled for your Copilot seat: `claude-opus-5.5` (planning and coding), `claude-sonnet-5.5`, `gpt-6.2-sol`, and `mai-code-2` (analysis, reviews, checks, orchestration), `claude-haiku-5.5`, `mai-code-2-flash`, and `gpt-6-luna` (mechanical steps). Optional: install [RTK](https://github.com/rtk-ai/rtk) for compact shell output; the `rtk` skill falls back to plain commands when it is missing. If a model is missing, the workflow asks which model to use instead. You can also change the model table in `agents/story-flow.md`.
+- Use a Linux, macOS, or WSL terminal with Bash and permission to write to the chosen OpenCode configuration directory.
+- Install OpenCode and verify `opencode --version`. The online installer also needs `curl`, `tar`, `find`, `mktemp`, and network access to GitHub. Review the installer and select a trusted version before running downloaded code.
+- For a project-local install or an install-time graph, have a local Git checkout of `oceanview_amazonconnect` and Git on `PATH`. Use the checkout root with `--repo`. A global install builds a graph only when launched inside a checkout whose root directory is named `oceanview_amazonconnect`; use `--repo` for a differently named worktree.
+- To let the installer install optional Graphify automatically, have `uv` or `pipx` available and network access to the package index. Alternatively install the official `graphifyy` CLI beforehand. `--no-graphify` skips both installation and graph building.
+
+### Required before running a story
+
+| Requirement | Verify / purpose |
+|---|---|
+| Git and a local `oceanview_amazonconnect` clone | From the checkout: `git --version` and `git ls-remote origin`. SSH or HTTPS access must allow the intended branch operations. |
+| Python 3.11+ | `python3 --version`; required by the Story Flow helper CLI. Follow the project runtime requirements for Lambda development. |
+| go-task, Terraform and Poetry | Run `task --version`, `terraform version`, and `poetry --version`; needed for package checks and dependencies. |
+| GitHub Copilot access | Sign in and check `/models` in OpenCode. Required models are listed below. |
+| Jira access | Access to `otto-eg.atlassian.net`; authenticate the `atlassian` MCP after installation (section 4). |
+| GitHub access and fine-grained PAT | Repository access plus the permissions in section 4 are needed for GitHub MCP and draft PRs. Never commit the token. |
+
+Models used by the configured workflow: `claude-opus-5.5` (planning and coding), `claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2` (analysis, reviews, checks, orchestration), `claude-haiku-5.5`, `mai-code-2-flash`, and `gpt-6-luna` (mechanical steps). If a model is unavailable, the workflow asks for an alternative. Optional: [RTK](https://github.com/rtk-ai/rtk) compresses command output; the workflow falls back to plain commands when it is missing.
+
+[Graphify](https://github.com/Graphify-Labs/graphify) is optional. Its local code-only graph helps agents locate code and dependencies; it does not replace source review. The installer can install the official `graphifyy[terraform]` package with `uv` or `pipx`. If unavailable or a graph build fails, Story Flow falls back to normal search.
 
 ## 2. Install with one command
 
-Run this in a terminal (Linux, macOS, or WSL):
+To build the initial graph during a global install, first enter the project checkout, then run:
 
 ```bash
+cd /path/to/oceanview_amazonconnect
 curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh | bash
 ```
+
+A global install from elsewhere still installs the kit, but skips the graph; Story Flow attempts to build it when a story starts. To install into a specific checkout and build its graph, use the `--repo` option in section 3.
 
 On Windows, download [`install-wsl.cmd`](https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install-wsl.cmd) and double-click it. It runs the same command inside WSL.
 
 The installer does the following:
 1. Downloads the latest kit from GitHub. You do not need git or SSH for this.
-2. Copies the agents, commands, skills, and docs to `~/.config/opencode/`. Existing files that differ are backed up as `*.bak.<timestamp>`.
+2. Copies the agents, commands, skills, helper CLI, and docs to `~/.config/opencode/` and records the installed version in `.oceanview-kit`. Existing files that differ are backed up as `*.bak.<timestamp>`.
 3. Adds the `atlassian` and `github` MCP servers to your global OpenCode config, unless they are already configured.
 4. Checks the required tools and reports anything that is missing.
-5. Records the installed version in `~/.config/opencode/.oceanview-kit`.
+5. Installs the `graphify` CLI (`uv tool install "graphifyy[terraform]"`, or `pipx`) unless it is already installed or you pass `--no-graphify`.
+6. If a target checkout is known and Graphify is on `PATH`, builds its code-only graph under `<absolute-git-dir>/graphify/graphify-out/graph.json`. This includes Git worktrees. A missing CLI or failed graph build produces a warning and does not fail installation; no graph is built with `--no-graphify`.
+
+The graph can take time to build. Code-only extraction runs locally without a model; it does not index Jira or non-code documents. Story Flow refreshes the graph at the start of a run and after implementation, and falls back to search if it is unavailable.
 
 ## 3. Other install options
 
@@ -43,14 +59,15 @@ The installer does the following:
 | Pin a branch or tag | `curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh \| KIT_REF=v1.0.0 bash` |
 | Uninstall (MCP servers stay configured) | `curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh \| bash -s -- --uninstall` |
 | Install from a local clone | `git clone https://github.com/chinnaraosatyam/oceanview-skills && oceanview-skills/opencode/install.sh --global` |
+| Install without graphify | `curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh \| bash -s -- --global --no-graphify` |
 
 > **Note.** The MCP servers must be named exactly `atlassian` and `github`. The agent permissions match `atlassian_*` and `github_*`.
 
-> **Note.** If you use `--repo`, the project config is loaded after your global config, so its `github` entry replaces any personal `github` MCP setup. Set the token from step 4 and it works the same way.
+> **Note.** With `--repo`, existing project configuration is left unchanged. If the installer creates project configuration, its `github` entry takes precedence over a global entry for that checkout; set the token from section 4.
 
 ## 4. Sign in to the MCP servers
 
-**Atlassian (Jira).** The workflow uses OAuth and never `acli`.
+**Atlassian (Jira).** The workflow writes through the Atlassian MCP server (OAuth). `acli` is optional: the Story Flow CLI uses it only for read-only checks and an explicitly approved comment fallback.
 1. Open OpenCode inside your `oceanview_amazonconnect` checkout.
 2. Run `/mcps`, select `atlassian`, and sign in in the browser.
 3. Check that `opencode mcp list` shows `✓ atlassian connected`.
@@ -74,7 +91,7 @@ opencode
 /story OCEAN-1234
 ```
 
-Other commands: `/story OCEAN-1234 from=7` (resume), `only=9` (checks only), `release=v9`, and `REPO=/other/path/oceanview_amazonconnect`. Each run records its progress in `docs/<KEY>/workflow-state.md` inside the repository.
+Other commands: `/story OCEAN-1234 from=7` (resume), `only=9` (checks only), `release=v9`, and `REPO=/other/path/oceanview_amazonconnect`. Each run records canonical state in `docs/<KEY>/workflow-state.json` and generates `workflow-state.md` as a status dashboard. Do not edit the generated Markdown by hand. Existing Markdown-only state is not automatically migrated or overwritten; the helper stops so you can preserve it and decide how to resume.
 
 The visual guide to all 13 steps is in `docs/story-workflow.html`. Open it in a browser.
 
@@ -96,6 +113,7 @@ OpenCode reloads agents, commands, and skills automatically when the files chang
 | A model is not available | Enable it in your Copilot settings, or change it in the model table in `agents/story-flow.md`. |
 | "REPO not found" | Pass `REPO=/path/to/oceanview_amazonconnect`, or start OpenCode inside the repository. |
 | `task`/`terraform` errors in steps 9-11 | Install the tools and the package dependencies (Poetry), as described in `docs/LAMBDA_DEVELOPMENT.md` in the repository. |
+| `graphify not installed` warning | Optional. Run `uv tool install "graphifyy[terraform]"` (then `uv tool update-shell` if `graphify` is not on `PATH`). The workflow works without it. |
 
 ## What gets installed
 
@@ -103,5 +121,6 @@ OpenCode reloads agents, commands, and skills automatically when the files chang
 |---|---|
 | Agents | `story-flow` (orchestrator), `story-jira`, `story-git`, `story-planner`, `story-implementer`, `subtask-planner`, `code-review`, `lambda-check`, `ticket`, `jira-subtask-writer` |
 | Commands | `/story`, `/ultracave`, `/ticket`, `/plan-ticket`, `/implement-ticket`, `/check`, `/code-review` |
-| Skills | `ultracave`, `caveman`, `c4-diagrams`, `jira` |
+| Skills | `ultracave`, `caveman`, `rtk`, `oceanview-repo-rules`, `c4-diagrams`, `jira`, `graphify` |
+| Tools | `story-flow` (`story_flow.py`); the `graphify` CLI via `uv`/`pipx` (optional) |
 | Docs | `story-workflow.md`, `story-workflow.html`, `TEAM_SETUP.md` |

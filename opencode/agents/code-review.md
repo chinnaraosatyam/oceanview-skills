@@ -16,6 +16,9 @@ permissions:
   - action: question
     resource: "*"
     effect: deny
+  - action: skill
+    resource: graphify
+    effect: allow
   - action: shell
     resource: "git *"
     effect: deny
@@ -71,6 +74,57 @@ permissions:
     resource: "rtk git ls-remote*"
     effect: allow
   - action: shell
+    resource: "graphify --version"
+    effect: allow
+  - action: shell
+    resource: "graphify def *"
+    effect: allow
+  - action: shell
+    resource: "graphify callers *"
+    effect: allow
+  - action: shell
+    resource: "graphify callees *"
+    effect: allow
+  - action: shell
+    resource: "graphify affected *"
+    effect: allow
+  - action: shell
+    resource: "graphify importers *"
+    effect: allow
+  - action: shell
+    resource: "graphify tests *"
+    effect: allow
+  - action: shell
+    resource: "graphify outline *"
+    effect: allow
+  - action: shell
+    resource: "graphify path *"
+    effect: allow
+  - action: shell
+    resource: "graphify chain *"
+    effect: allow
+  - action: shell
+    resource: "graphify explain *"
+    effect: allow
+  - action: shell
+    resource: "graphify query *"
+    effect: allow
+  - action: shell
+    resource: "graphify extract*"
+    effect: deny
+  - action: shell
+    resource: "graphify update*"
+    effect: deny
+  - action: shell
+    resource: "graphify watch*"
+    effect: deny
+  - action: shell
+    resource: "graphify install*"
+    effect: deny
+  - action: shell
+    resource: "graphify hook*"
+    effect: deny
+  - action: shell
     resource: "rtk bypass*"
     effect: deny
 ---
@@ -90,6 +144,7 @@ First read `REPO/.github/agents/code-review.agent.md` and follow it exactly, wit
 - Write the HTML report to `REPO/docs/reports/`. Do not modify any other file.
 - If the prompt asks for `ultracave`, load the `ultracave` skill and keep the chat reply terse; the HTML report stays in full prose.
 - If the prompt contains `tools=rtk`, load the `rtk` skill and use it for shell commands (`rtk git diff`, `rtk git log`); run the plain command only when you need a full diff hunk for a finding.
+- If the prompt contains `graph=<path>`, load the `graphify` skill. For each changed function, class, or module run `graphify callers`/`affected --graph <path>` to find unchanged call sites that the change may break, and `graphify tests` to check that the change is covered. The graph was refreshed after implementation; files changed by later fixes are read directly.
 
 Return all eight output sections from that file plus the report path.
 

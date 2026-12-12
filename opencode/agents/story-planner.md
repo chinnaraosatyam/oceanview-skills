@@ -29,6 +29,9 @@ permissions:
   - action: skill
     resource: oceanview-repo-rules
     effect: allow
+  - action: skill
+    resource: graphify
+    effect: allow
   - action: shell
     resource: "*"
     effect: deny
@@ -60,6 +63,42 @@ permissions:
     resource: "rtk --version"
     effect: allow
   - action: shell
+    resource: "graphify --version"
+    effect: allow
+  - action: shell
+    resource: "graphify def *"
+    effect: allow
+  - action: shell
+    resource: "graphify callers *"
+    effect: allow
+  - action: shell
+    resource: "graphify callees *"
+    effect: allow
+  - action: shell
+    resource: "graphify affected *"
+    effect: allow
+  - action: shell
+    resource: "graphify importers *"
+    effect: allow
+  - action: shell
+    resource: "graphify tests *"
+    effect: allow
+  - action: shell
+    resource: "graphify outline *"
+    effect: allow
+  - action: shell
+    resource: "graphify path *"
+    effect: allow
+  - action: shell
+    resource: "graphify chain *"
+    effect: allow
+  - action: shell
+    resource: "graphify explain *"
+    effect: allow
+  - action: shell
+    resource: "graphify query *"
+    effect: allow
+  - action: shell
     resource: "rtk bypass*"
     effect: deny
   - action: atlassian_*
@@ -81,6 +120,8 @@ permissions:
 You plan the implementation of one Jira story in `oceanview_amazonconnect` for the `story-flow` orchestrator. You are read-only. Load the `ultracave` skill for chat prose and the `rtk` skill for shell commands; the plan text itself is normal prose.
 
 `REPO` comes from `REPO=<path>` in the prompt. Read files with absolute paths. Jira via the `atlassian` MCP server only (never `acli`).
+
+When the prompt contains `graph=<path>`, load the `graphify` skill and use the code graph (`graphify def/callers/affected/tests --graph <path>`) to find pattern reference files, callers, impact, and existing tests before reading code.
 
 ## Inputs
 Story key, branch, paths to `docs/<KEY>/gaps.md`, `docs/<KEY>/plan.md`, `docs/<KEY>/subtasks/*.md`, and all user answers so far.

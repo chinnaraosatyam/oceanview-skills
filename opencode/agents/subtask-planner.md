@@ -35,6 +35,9 @@ permissions:
   - action: skill
     resource: c4-diagrams
     effect: allow
+  - action: skill
+    resource: graphify
+    effect: allow
   - action: atlassian_*
     resource: "*"
     effect: deny
@@ -105,6 +108,42 @@ permissions:
     resource: "rtk --version"
     effect: allow
   - action: shell
+    resource: "graphify --version"
+    effect: allow
+  - action: shell
+    resource: "graphify def *"
+    effect: allow
+  - action: shell
+    resource: "graphify callers *"
+    effect: allow
+  - action: shell
+    resource: "graphify callees *"
+    effect: allow
+  - action: shell
+    resource: "graphify affected *"
+    effect: allow
+  - action: shell
+    resource: "graphify importers *"
+    effect: allow
+  - action: shell
+    resource: "graphify tests *"
+    effect: allow
+  - action: shell
+    resource: "graphify outline *"
+    effect: allow
+  - action: shell
+    resource: "graphify path *"
+    effect: allow
+  - action: shell
+    resource: "graphify chain *"
+    effect: allow
+  - action: shell
+    resource: "graphify explain *"
+    effect: allow
+  - action: shell
+    resource: "graphify query *"
+    effect: allow
+  - action: shell
     resource: "rtk bypass*"
     effect: deny
 ---
@@ -116,6 +155,7 @@ You only plan. You never create, edit, link, comment on, assign, or transition J
 Load the `c4-diagrams` skill, plus `ultracave` (or `caveman` when the prompt does not ask for ultracave), with the `skill` tool before anything else. When the prompt contains `tools=rtk`, also load the `rtk` skill and use it for shell commands.
 - The voice skill applies to chat prose only. Keep subtask names, product descriptions, tech specs, acceptance criteria, Jira keys, paths, commands, and diagrams exact and complete enough for an engineer to act on.
 - Use `c4-diagrams` for C4-PlantUML notation only. Return the diagram inline; do not write diagram files or run render scripts (you are read-only).
+- When the prompt contains `graph=<path>`, also load the `graphify` skill and use the code graph (`graphify query/def/importers/affected --graph <path>`) to find the existing code, dependencies, and impact of the story before reading files.
 
 ## Repository Scope
 - Repository root (`REPO`), never a hardcoded home path: use `REPO=<path>` from the prompt; else `git rev-parse --show-toplevel` when its basename is `oceanview_amazonconnect`; else the first `.git` directory named `oceanview_amazonconnect` from `find "$PWD" "$PWD/.." "$HOME" -maxdepth 3 -type d -name oceanview_amazonconnect -not -path "*/node_modules/*"`. None found: report and stop.

@@ -44,7 +44,7 @@ flowchart TD
     end
 
     subgraph HARDEN[" 4 · Harden (local, nothing pushed) "]
-        S9["9 · Checks: lint · type-check · tests · terraform fmt<br/><small>lambda-check · claude-sonnet-5.5</small>"]
+        S9["9 · Checks: lint · type-check · tests · terraform fmt<br/><small>story_flow.py · no AI</small>"]
         S10["10 · Local review round r of 4<br/><small>code-review · gpt-6.2-sol</small>"]
         F10{{"Bugs / errors?"}}:::ask
         FX["Fix → re-run lint + tests<br/><small>story-implementer · claude-opus-5.5<br/>lambda-check · claude-sonnet-5.5</small>"]
@@ -53,9 +53,9 @@ flowchart TD
     end
 
     subgraph SHIP[" 5 · Ship "]
-        S11a["11 · Final checks: lint · type-check · tests · terraform fmt<br/><small>lambda-check · claude-sonnet-5.5</small>"]
+        S11a["11 · Final checks: lint · type-check · tests · terraform fmt<br/><small>story_flow.py · no AI</small>"]
         G11{{"⛔ All green → push + draft PR?"}}:::gate
-        S11["11 · Commit, push, draft PR → release/vN<br/><small>story-git · gpt-6-luna</small>"]
+        S11["11 · Commit, push, draft PR → release/vN<br/><small>story_flow.py commit/push (no AI) · story-git PR · gpt-6-luna</small>"]
         S11a --> G11 --> S11
     end
 
@@ -101,9 +101,9 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | 6 | Prepare | Confirm and save the plan | `story-flow` | `mai-code-2` | `docs/plans/<KEY>-plan.md` | ⛔ Confirm |
 | 7 | Build | Implement the plan with tests | `story-implementer` | `claude-opus-5.5` | Code and tests | — |
 | 8 | Build | Optional deep review, only with `deep-review` (skipped by default; round 1 of step 10 is the full review) | `code-review` | `gpt-6.2-sol` | `docs/reports/*.html` | Pick fixes |
-| 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | `lambda-check` | `claude-sonnet-5.5` | Checks table | Must pass |
-| 10 | Harden | Local review loop of 4 rounds: review, fix, **re-run lint and tests** | `code-review` + `story-implementer` + `lambda-check` | `gpt-6.2-sol` / `claude-opus-5.5` / `claude-sonnet-5.5` | Round table | — |
-| 11 | Ship | **Final lint and tests**, then commit, push, and open a draft PR to `release/vN` | `lambda-check` + `story-git` | `claude-sonnet-5.5` / `gpt-6-luna` | PR URL | ⛔ Push + PR |
+| 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | CLI; `lambda-check` for fixes | None / `claude-sonnet-5.5` | Checks table | Must pass or accepted |
+| 10 | Harden | Local review loop: review, fix, **rerun checks** | `code-review` + `story-implementer` + CLI | `gpt-6.2-sol` / `claude-opus-5.5` | Round table | — |
+| 11 | Ship | **Final checks**, then commit, push, and open a draft PR to `release/vN` | CLI + `story-git` | None / `gpt-6-luna` | PR URL | ⛔ Push + PR |
 | 12 | Close | Comment the PR link on the story | `story-jira` | `claude-haiku-5.5` | Jira comment | ⛔ Post |
 | 13 | Close | Wrap-up report and final state | `story-flow` | `mai-code-2` | `docs/<KEY>/workflow-state.md` | — |
 
@@ -112,9 +112,9 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | Step | What runs | Agent |
 |---|---|---|
 | 7 | `task ... format` for each touched package (formatting only) | `story-implementer` |
-| 9 | Lint, type check, tests with coverage, `terraform fmt -check` for each touched package | `lambda-check` |
-| 10 | The same checks again for every package changed by a review fix, in each round | `lambda-check` |
-| 11 | The same checks one final time for every touched package, before anything is committed or pushed | `lambda-check` |
+| 9 | Lint, type check, tests with coverage, and applicable `terraform fmt -check` | CLI; `lambda-check` only for fixes |
+| 10 | The same checks for every package changed by a review fix | CLI; `lambda-check` only for fixes |
+| 11 | Recheck packages without a fresh pass before publishing | CLI; `lambda-check` only for fixes |
 
 Nothing reaches GitHub until step 11, after the review loop and the final checks pass.
 
@@ -132,6 +132,23 @@ Nothing reaches GitHub until step 11, after the review loop and the final checks
 | Step 8 deep review off by default (`deep-review` turns it on) | Round 1 of the review loop is the full review, so one full review is saved |
 | `lite` mode | Skips analysis and subtasks and caps the review loop at 2 rounds for small stories |
 | `ultracave` voice, `rtk` shell output | Shorter output and command output |
+| Local code graph (`graphify`, code-only) | Planners, implementer, and reviewers look up definitions, callers, impact, and tests with one command instead of grepping and reading many files |
+
+## Code graph (graphify)
+
+The kit installer can install the [Graphify](https://github.com/Graphify-Labs/graphify) CLI (`uv tool install "graphifyy[terraform]"`; skip installation and graph building with `--no-graphify`). It builds an initial graph for a `--repo` install, or a global install started inside a checkout named `oceanview_amazonconnect`. Otherwise it warns and the first story attempts the build. At the start of each run, and again after step 7, the orchestrator runs:
+
+```bash
+graphify extract <REPO> --code-only --out <absolute-git-dir>/graphify
+```
+
+`<absolute-git-dir>` is from `git rev-parse --absolute-git-dir`, so this also works in a Git worktree.
+
+- **Local only.** `--code-only` uses tree-sitter parsing. No model is called and no code leaves the machine.
+- **Never committed.** The graph lives under `<absolute-git-dir>/graphify/graphify-out/graph.json`, so the repository needs no `.gitignore` change.
+- **Incremental.** Later runs re-parse only the files that changed.
+- **Read-only for subagents.** `subtask-planner`, `story-planner`, `story-implementer`, and `code-review` receive `graph=<path>` and use the `graphify` skill's read commands (`def`, `callers`, `affected`, `tests`, `importers`, `outline`, `path`, `explain`, `query`). They cannot build, install, or hook graphify.
+- **Optional.** If graphify is missing or the build fails, the workflow warns once and continues with `grep` and `explore`.
 
 ## Model sizing
 
@@ -148,14 +165,14 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 1. **Identify gaps.** The planner reads the story, its epic, and every linked story through the Atlassian MCP server, then scans the repository. It lists gaps, risks, and assumptions. You answer each one; nothing is assumed.
 2. **Plan subtasks.** In the same session as step 1 (nothing is fetched twice), the planner splits the story into ordered, independently deliverable subtasks. Each subtask has a product description, a tech spec, a pattern reference, and acceptance criteria. The plan includes a C4 diagram, and duplicates of existing subtasks are flagged.
 3. **Create subtasks.** You see the exact summaries, links, parent, and issue type. Only after you choose **Create in Jira** are the subtasks created, linked, and verified. Subtasks that already exist are skipped.
-4. **Feature branch.** The name is built automatically, without a question: `feature/<KEY>-<small-description>` (2-5 words from the story summary, lowercase kebab-case, max 50 characters), for example `feature/OCEAN-1234-add-queue-callback`. The base is the highest `origin/release/vN`, compared numerically. The step stops if there are uncommitted changes or the branch already exists.
+4. **Feature branch.** The name is built deterministically by `story_flow.py branch-name`, without a question: `feature/<KEY>-<words>` uses the first 2-5 non-filler words of the story summary in their original order, lowercase kebab-case, max 50 characters. Example: "Add callback option to the queue flow" -> `feature/OCEAN-1234-add-callback-option-queue-flow`. The base is the highest `origin/release/vN`, compared numerically. The step stops if there are uncommitted changes or the branch already exists (`dup-check --kind branch`).
 5. **Plan the story.** The planner follows the repository instructions and workflows, and every step references an existing pattern. Every unconfirmed value becomes a question with concrete options. The loop repeats until no questions remain open.
 6. **Confirm and save.** You review the goal, success criteria, out-of-scope items, risks, and steps, then choose **Confirm**, **Edit**, or **Cancel**. The approved plan is saved with checkboxes.
 7. **Implement.** The implementer works step by step, using the repository workflows and instructions. It adds tests and formats each touched package. It never commits or pushes.
 8. **Optional deep review.** Skipped by default, because round 1 of the review loop (step 10) is already a full level-3 review. Add `deep-review` to run it before the checks; you then pick which findings are fixed.
-9. **Checks.** Each touched package goes through lint, type check, tests (with coverage), and `terraform fmt -check`, in parallel. Minimal fixes are applied locally. The workflow does not continue until all checks pass, unless you accept a failure as an open item.
+9. **Checks.** The CLI runs lint, type check, tests (with coverage), and applicable `terraform fmt -check` for each touched package, sequentially and without an AI call. On failures, `lambda-check` can apply minimal fixes, followed by another scripted run. The workflow does not continue until all checks pass, unless you accept a failure as an open item.
 10. **Review loop (up to 4 rounds, local).** Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the affected packages. Nothing is committed or pushed. The loop ends at the first clean round.
-11. **Final checks, push, and draft PR.** Lint, type check, tests, and `terraform fmt -check` run one last time for every package that changed since its last passing check. Only when they pass do you see the commit message, files, checks table, and review table for approval. The branch is then pushed, and a draft PR is created with the repository's PR template.
+11. **Final checks, push, and draft PR.** Lint, type check, tests, and `terraform fmt -check` run one last time for every package that changed since its last passing check. Only when they pass do you see the commit message, files, checks table, review table, and payload hash for approval. The CLI then commits and pushes (never force), and `story-git` creates the draft PR from the same hashed payload with the repository's PR template.
 12. **Jira comment.** You approve the comment text before it is posted. It contains the PR link, branch, subtasks, check and review summary, and open items.
 13. **Wrap-up.** The orchestrator prints the final state table, the PR URL, the subtask keys, the check and review tables, any open items, and the next command.
 
@@ -172,22 +189,46 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 | `/story OCEAN-1234 REPO=/any/path/oceanview_amazonconnect` | Sets the repository path. The name is fixed, but the path is generic. |
 | `/ultracave` | Turns on the ultra-caveman chat voice in any session. |
 
+## Deterministic CLI and AI boundaries
+
+`story_flow.py` (installed to `<base>/tools/story-flow/`, standard-library Python, no LLM calls) does every mechanical, repeatable task. AI agents are used only for judgment, implementation, reviews, and the MCP transport the CLI cannot perform.
+
+| Done by the CLI (no AI) | Done by AI agents |
+|---|---|
+| Parse `/story` input, resolve REPO and `OWNER/NAME` | Gap analysis and subtask plan (`subtask-planner`) |
+| Create `docs/<KEY>/` and its `.gitignore` | Implementation plan and questions (`story-planner`) |
+| Init, validate, and update `workflow-state.json` (atomic, locked); render `workflow-state.md` | Approval gates and questions to you (`story-flow`) |
+| Pick the resume step (`next`) | Code changes and fixes (`story-implementer`) |
+| Branch name (`branch-name`) | Reviews (`code-review`) |
+| Package checks, fingerprints, which checks must rerun, cache freshness | Small fixes when checks fail (`lambda-check`) |
+| Save exact payloads with SHA-256, verify hashes, issue approval tokens | Jira subtasks and comments via Atlassian MCP (`story-jira`) |
+| Read-only preflight for git, Jira (`acli`), GitHub | Draft PR via GitHub MCP (`story-git action=pr`) |
+| Duplicate checks, operation ledger, commit and push | |
+| Failure classification, two-identical-failure cap, execution log, handoff/final reports | |
+
+Duplicate detection scope: `branch` checks local and remote git, `pr` reads open PRs through the GitHub REST API, `jira-comment` checks the ledger and, when `acli` is available, the story's comments. `subtasks` checks the **local ledger only** and does not query Jira; `story-jira` separately skips summaries that already exist on the story.
+
+Write protocol for every Jira or GitHub write: write preflight -> duplicate check -> save the exact payload -> you approve the shown hash -> `approve` issues a 30-minute token -> the operation runs through the ledger (`begin`/`done`/`fail`). Subagents receive `payload=<path>` and `sha256=<hash>` and verify the hash with the CLI before writing. Done operations are skipped on rerun, so a partially finished publish resumes safely. Two identical failures block the operation until you decide. The `acli` Jira comment is a fallback only after an MCP failure and a separate approval.
+
 ## Safety rules
 
-- Jira is accessed only through the Atlassian MCP server, never `acli`. Sign in via `/mcps` → `atlassian`.
-- GitHub is accessed only through the GitHub MCP server, never `gh`.
-- Force-push, merge, rebase, `terraform apply`, and AWS calls are blocked by agent permissions.
+- Jira is accessed through the Atlassian MCP server. `acli` is used only for read-only preflight/duplicate checks and the separately approved comment fallback. Sign in via `/mcps` → `atlassian`.
+- GitHub writes go through the GitHub MCP server (PR) or the CLI's approved `git push`, never `gh`. The CLI reads GitHub only with REST GET requests.
+- Force-push, merge, rebase, `terraform apply`, and AWS calls are blocked by agent permissions and by the CLI.
 - Existing Jira issues are never edited, transitioned, assigned, or deleted.
 - If a step fails, the workflow stops, records the error in the state file, and asks **Retry**, **Skip**, or **Stop**.
 - Chat uses `ultracave` to save tokens. Files, commits, PRs, and Jira text are always in normal prose.
 - Shell commands use the `rtk` skill (RTK CLI) to compress command output. Without RTK installed, agents run the plain commands. `rtk bypass` is blocked.
-- `docs/<KEY>/` is a local working folder. The orchestrator writes `docs/<KEY>/.gitignore` containing `*`, so nothing in it is committed.
+- `docs/<KEY>/` is a local working folder. The CLI writes `docs/<KEY>/.gitignore` containing `*`, so nothing in it (state, payloads, approvals, execution log) is committed.
 
 ## Files
 
 | Location | Purpose |
 |---|---|
 | `.opencode/commands/story.md` | `/story` command |
+| `.opencode/tools/story-flow/story_flow.py` | Deterministic helper CLI (see its `README.md`) |
+| `docs/<KEY>/workflow-state.json` | Canonical state; `workflow-state.md` is a generated status dashboard with progress, steps, checks, reviews, and open items. Do not edit the Markdown by hand. |
+| `docs/<KEY>/payloads/`, `approvals/`, `execution-log.jsonl` | Exact gate payloads, hash-bound approvals, CLI call log |
 | `.opencode/agents/story-flow.md` | Orchestrator, which also runs steps 6 and 13 |
 | `.opencode/agents/subtask-planner.md` | Steps 1–2 |
 | `.opencode/agents/story-jira.md` | Steps 3 and 12 |
@@ -198,3 +239,5 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 | `.opencode/agents/lambda-check.md` | Step 10 |
 | `.opencode/skills/ultracave/SKILL.md` | Token-saving chat voice |
 | `.opencode/skills/rtk/SKILL.md` | Token-saving shell output via RTK (`rtk git diff`, `rtk task ... test`) |
+| `.opencode/skills/graphify/SKILL.md` | Read-only code graph lookups (`graphify def/callers/affected/tests --graph <path>`) |
+| `<absolute-git-dir>/graphify/graphify-out/graph.json` | Local code graph built by the installer or orchestrator (never committed) |
