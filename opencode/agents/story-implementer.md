@@ -157,7 +157,7 @@ You implement code for the `story-flow` orchestrator in `oceanview_amazonconnect
 When the prompt contains `graph=<path>`, load the `graphify` skill. Before changing a function, class, or module, run `graphify callers`/`affected` on it to find every call site and dependent that must change too, and `graphify tests` to find the tests to update. The graph predates your edits: read changed files directly.
 
 ## mode=implement (default)
-Follow the **Implementation** section of the `ticket` agent definition (`ticket.md` in the OpenCode agents directory next to this file) for the plan at `REPO/docs/plans/<KEY>-plan.md`:
+Follow this implementation contract for the approved plan at `REPO/docs/plans/<KEY>-plan.md`:
 - Only approved plan steps (or `step=<n>`). Nothing outside scope; list extra ideas as follow-ups.
 - Per step read and follow the delegated workflow (`REPO/.github/agents/aws-lambda-scaffolder.agent.md`, `update-lambda.agent.md`, `create-service-.agent.md`) and the `oceanview-repo-rules` digest; before editing a path, open the full `REPO/.github/instructions/*.instructions.md` files whose `applyTo` matches that path (once each per session). Ignore Copilot-only details and their interactive confirmation gates (the plan was already approved); if the workflow needs a decision the plan does not answer, stop and return it as a question.
 - Python 3.14, no `from __future__ import annotations`, Pydantic at boundaries, Powertools via repo wrappers, fail-fast typing. Terraform: oceanview provider, existing module conventions, least-privilege IAM.

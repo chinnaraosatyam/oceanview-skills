@@ -73,7 +73,9 @@
 <header>
   <h1>Story Flow — 13-Step Jira Story Workflow</h1>
   <p>This workflow takes one Jira story in <code style="background:rgba(255,255,255,.15);color:#fff">oceanview_amazonconnect</code> from gap analysis to a reviewed draft pull request and a Jira comment. A primary orchestrator agent (<b>story-flow</b>) delegates each step to a specialised subagent, and each step runs on its own model. All Jira access goes through the Atlassian MCP server and all GitHub access goes through the GitHub MCP server.</p>
-  <div class="cmd">/story OCEAN-1234 &nbsp;[REPO=&lt;path&gt;] [from=&lt;n&gt;] [only=&lt;n&gt;] [release=vN] [review-rounds=4]</div>
+  <div class="cmd">/story OCEAN-1234 &nbsp;[REPO=&lt;path&gt;] [from=&lt;n&gt;] [only=&lt;n&gt;] [release=vN] [review-rounds=2]</div>
+  <div class="cmd">/story-plan OCEAN-1234 &nbsp;  /story-build OCEAN-1234 &nbsp;  /story-ship OCEAN-1234</div>
+  <p><a style="color:#fff;text-decoration:underline" href="DEVELOPER_WORKFLOW.html">New developer: prerequisites and step-by-step onboarding</a></p>
 </header>
 
 <main>
@@ -221,8 +223,8 @@
       <div class="badge">10</div>
       <div class="card">
         <span class="phase-label">Harden · local</span>
-        <h4>Review loop — up to 4 rounds, looking for bugs and errors</h4>
-        <p>Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the changed packages. Nothing is committed or pushed. The loop ends at the first clean round (at most 4 rounds). Every round is recorded with its findings and report.</p>
+        <h4>Review loop — up to 2 rounds by default, looking for bugs and errors</h4>
+        <p>Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the changed packages. Concrete findings are fixed by Sonnet; Opus is used only after repeated failure on the same finding. Nothing is committed or pushed. The loop ends at the first clean round. More rounds require an explicit review-rounds value.</p>
         <div class="loop">
           <span class="box">Review</span><span class="arr">➜</span>
           <span class="box">Fix</span><span class="arr">➜</span>
@@ -238,7 +240,7 @@
         <span class="phase-label">Ship</span>
         <h4>Final checks, push, and draft PR <span class="gate">⛔ Gate</span></h4>
         <p>The CLI reruns checks for packages without a fresh pass; unchanged passing results can be reused. A failure must be fixed or explicitly accepted as an open item. You review the commit message, file list, checks table, review table, and payload hash before approving publication. The deterministic CLI then commits and pushes (never force), and a <b>draft</b> pull request into <code>release/vN</code> is opened through the GitHub MCP server from the same hashed payload, using the repository's PR template. Force-pushes and merges are blocked.</p>
-        <div class="meta"><span class="tag agent">story_flow.py · checks / commit / push</span><span class="tag model">no AI</span><span class="tag agent">story-git · pr</span><span class="tag model">gpt-6-luna</span><span class="tag out">PR URL</span></div>
+        <div class="meta"><span class="tag agent">story_flow.py · checks / commit / push</span><span class="tag model">no AI</span><span class="tag agent">story-git · pr</span><span class="tag model">mai-code-2-flash</span><span class="tag out">PR URL</span></div>
       </div>
     </div>
 
@@ -274,13 +276,13 @@
     <tr><td>2</td><td>Plan subtasks</td><td><code>subtask-planner</code></td><td><code>claude-sonnet-5.5</code></td><td>docs</td><td>—</td></tr>
     <tr><td>3</td><td>Create subtasks</td><td><code>story-jira</code></td><td><code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
     <tr><td>4</td><td>Feature branch (auto name)</td><td><code>story-git</code></td><td><code>mai-code-2-flash</code></td><td>local git</td><td>—</td></tr>
-    <tr><td>5</td><td>Plan the story</td><td><code>story-planner</code></td><td><code>claude-opus-5.5</code></td><td>—</td><td>Questions</td></tr>
+    <tr><td>5</td><td>Plan from the reused gap/subtask context</td><td><code>subtask-planner</code> or <code>story-planner</code></td><td><code>claude-sonnet-5.5</code> / <code>claude-opus-5.5</code></td><td>—</td><td>Questions</td></tr>
     <tr><td>6</td><td>Confirm &amp; save plan</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>⛔ Yes</td></tr>
     <tr><td>7</td><td>Implement</td><td><code>story-implementer</code></td><td><code>claude-opus-5.5</code></td><td>code</td><td>—</td></tr>
     <tr><td>8</td><td>Deep review (optional, <code>deep-review</code>)</td><td><code>code-review</code></td><td><code>gpt-6.2-sol</code></td><td>report</td><td>Pick fixes</td></tr>
     <tr><td>9</td><td>Lint, type check, tests, applicable Terraform fmt</td><td><code>story_flow.py</code>; <code>lambda-check</code> for fixes</td><td>no AI / <code>claude-sonnet-5.5</code></td><td>check state; code if fixed</td><td>Must pass or be accepted</td></tr>
     <tr><td>10</td><td>Local review loop ×4 (+ checks)</td><td><code>code-review</code> + <code>story-implementer</code> + CLI</td><td><code>gpt-6.2-sol</code> / <code>claude-opus-5.5</code> / no AI</td><td>code</td><td>—</td></tr>
-    <tr><td>11</td><td>Final checks + commit/push (CLI) + draft PR</td><td><code>story_flow.py</code> + <code>story-git</code></td><td>no AI / <code>gpt-6-luna</code></td><td>GitHub</td><td>⛔ Yes</td></tr>
+    <tr><td>11</td><td>Final checks + commit/push (CLI) + draft PR</td><td><code>story_flow.py</code> + <code>story-git</code></td><td>no AI / <code>mai-code-2-flash</code></td><td>GitHub</td><td>⛔ Yes</td></tr>
     <tr><td>12</td><td>Jira comment</td><td><code>story-jira</code></td><td><code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
     <tr><td>13</td><td>Wrap-up report</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>—</td></tr>
   </table>
@@ -304,7 +306,10 @@
     <div class="panel">
       <h3>Run and resume</h3>
       <ul>
-        <li><code>/story OCEAN-1234</code> runs the whole workflow.</li>
+        <li><code>/story OCEAN-1234</code> runs or resumes the whole workflow.</li>
+        <li><code>/story-plan OCEAN-1234</code> runs steps 1–6.</li>
+        <li><code>/story-build OCEAN-1234</code> runs steps 7–10.</li>
+        <li><code>/story-ship OCEAN-1234</code> runs steps 11–13.</li>
         <li><code>/story OCEAN-1234 lite</code> runs a lighter flow for small stories (skips steps 1–3, max 2 review rounds).</li>
         <li><code>/story OCEAN-1234 deep-review</code> adds the separate step 8 deep review.</li>
         <li><code>/story OCEAN-1234 from=7</code> resumes from step 7, for example in a new session to save tokens.</li>

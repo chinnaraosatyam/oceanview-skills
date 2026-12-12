@@ -3,10 +3,15 @@
 This workflow takes one Jira story in `oceanview_amazonconnect` from gap analysis to a reviewed draft pull request and a comment on the story. A primary orchestrator agent, `story-flow`, hands each step to a specialised subagent, and each step runs on its own model. Jira is accessed only through the Atlassian MCP server, and GitHub only through the GitHub MCP server.
 
 ```
-/story OCEAN-1234 [REPO=<path>] [from=<n>] [only=<n>] [release=vN] [review-rounds=4]
+/story OCEAN-1234 [REPO=<path>] [from=<n>] [only=<n>] [release=vN] [review-rounds=2]
+
+Phase commands:
+/story-plan OCEAN-1234   # steps 1-6
+/story-build OCEAN-1234  # steps 7-10
+/story-ship OCEAN-1234   # steps 11-13
 ```
 
-A visual version of this guide is in [`story-workflow.html`](./story-workflow.html). Open it in a browser.
+A visual version of this guide is in [`story-workflow.html`](./story-workflow.html). Open it in a browser. For a first-time setup and step-by-step developer walkthrough, see [`DEVELOPER_WORKFLOW.md`](./DEVELOPER_WORKFLOW.md) ([HTML](./DEVELOPER_WORKFLOW.html)).
 
 ## Flow
 
@@ -45,9 +50,9 @@ flowchart TD
 
     subgraph HARDEN[" 4 · Harden (local, nothing pushed) "]
         S9["9 · Checks: lint · type-check · tests · terraform fmt<br/><small>story_flow.py · no AI</small>"]
-        S10["10 · Local review round r of 4<br/><small>code-review · gpt-6.2-sol</small>"]
+        S10["10 · Local review round r of 2 (default)<br/><small>code-review · gpt-6.2-sol</small>"]
         F10{{"Bugs / errors?"}}:::ask
-        FX["Fix → re-run lint + tests<br/><small>story-implementer · claude-opus-5.5<br/>lambda-check · claude-sonnet-5.5</small>"]
+        FX["Fix → re-run lint + tests<br/><small>story-implementer · claude-sonnet-5.5<br/>Opus escalation only after two failures<br/>lambda-check · claude-sonnet-5.5</small>"]
         S9 --> S10 --> F10
         F10 -->|yes| FX --> S10
     end
@@ -55,7 +60,7 @@ flowchart TD
     subgraph SHIP[" 5 · Ship "]
         S11a["11 · Final checks: lint · type-check · tests · terraform fmt<br/><small>story_flow.py · no AI</small>"]
         G11{{"⛔ All green → push + draft PR?"}}:::gate
-        S11["11 · Commit, push, draft PR → release/vN<br/><small>story_flow.py commit/push (no AI) · story-git PR · gpt-6-luna</small>"]
+        S11["11 · Commit, push, draft PR → release/vN<br/><small>story_flow.py commit/push (no AI) · story-git PR · mai-code-2-flash</small>"]
         S11a --> G11 --> S11
     end
 
@@ -72,7 +77,7 @@ flowchart TD
     S8 -.->|fix chosen findings| S7
     S8 --> S9
     S7 -.->|default: skip step 8| S9
-    F10 -->|"no / 4 rounds done"| S11a
+    F10 -->|"no / 2 rounds done"| S11a
     S11 --> G12
     S13 --> DONE([Done]):::start
 
@@ -97,13 +102,13 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | 2 | Discover | Plan the subtask split (`[A]`→`[B]`→`[C]`, C4 diagram) | `subtask-planner` | `claude-sonnet-5.5` | `docs/<KEY>/plan.md`, `subtasks/*.md` | — |
 | 3 | Discover | Create subtasks and Blocks links in Jira | `story-jira` | `claude-haiku-5.5` | Subtask keys | ⛔ Create in Jira |
 | 4 | Prepare | Create `feature/<KEY>-small-description` (named automatically) from the latest `origin/release/vN` | `story-git` | `mai-code-2-flash` | Feature branch | — |
-| 5 | Prepare | Plan the story and ask every open question | `story-planner` | `claude-opus-5.5` | Draft plan and questions | Questions |
+| 5 | Prepare | Plan the story from the existing gap/subtask context; ask every open question once | Reused `subtask-planner`, or `story-planner` if unavailable | `claude-sonnet-5.5` / `claude-opus-5.5` | Draft plan and questions | Questions |
 | 6 | Prepare | Confirm and save the plan | `story-flow` | `mai-code-2` | `docs/plans/<KEY>-plan.md` | ⛔ Confirm |
 | 7 | Build | Implement the plan with tests | `story-implementer` | `claude-opus-5.5` | Code and tests | — |
 | 8 | Build | Optional deep review, only with `deep-review` (skipped by default; round 1 of step 10 is the full review) | `code-review` | `gpt-6.2-sol` | `docs/reports/*.html` | Pick fixes |
 | 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | CLI; `lambda-check` for fixes | None / `claude-sonnet-5.5` | Checks table | Must pass or accepted |
-| 10 | Harden | Local review loop: review, fix, **rerun checks** | `code-review` + `story-implementer` + CLI | `gpt-6.2-sol` / `claude-opus-5.5` | Round table | — |
-| 11 | Ship | **Final checks**, then commit, push, and open a draft PR to `release/vN` | CLI + `story-git` | None / `gpt-6-luna` | PR URL | ⛔ Push + PR |
+| 10 | Harden | Local review loop: review, fix, **rerun checks** (2 rounds default) | `code-review` + `story-implementer` + CLI | `gpt-6.2-sol` / `claude-sonnet-5.5` | Round table | — |
+| 11 | Ship | **Final checks**, then commit, push, and open a draft PR to `release/vN` | CLI + `story-git` | None / `mai-code-2-flash` | PR URL | ⛔ Push + PR |
 | 12 | Close | Comment the PR link on the story | `story-jira` | `claude-haiku-5.5` | Jira comment | ⛔ Post |
 | 13 | Close | Wrap-up report and final state | `story-flow` | `mai-code-2` | `docs/<KEY>/workflow-state.md` | — |
 
@@ -152,7 +157,7 @@ graphify extract <REPO> --code-only --out <absolute-git-dir>/graphify
 
 ## Model sizing
 
-- **Large** (`claude-opus-5.5`): code writing and fixing, and the implementation plan the code is built from.
+- **Large** (`claude-opus-5.5`): implementation and exceptional fix escalation after Sonnet repeatedly fails.
 - **Medium** (`claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2`): gap analysis and subtask plan, code reviews, checks, and the orchestrator.
 - **Small** (`claude-haiku-5.5`, `mai-code-2-flash`, `gpt-6-luna`): Jira writes, git, the PR, and `explore` searches.
 
@@ -171,7 +176,7 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 7. **Implement.** The implementer works step by step, using the repository workflows and instructions. It adds tests and formats each touched package. It never commits or pushes.
 8. **Optional deep review.** Skipped by default, because round 1 of the review loop (step 10) is already a full level-3 review. Add `deep-review` to run it before the checks; you then pick which findings are fixed.
 9. **Checks.** The CLI runs lint, type check, tests (with coverage), and applicable `terraform fmt -check` for each touched package, sequentially and without an AI call. On failures, `lambda-check` can apply minimal fixes, followed by another scripted run. The workflow does not continue until all checks pass, unless you accept a failure as an open item.
-10. **Review loop (up to 4 rounds, local).** Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the affected packages. Nothing is committed or pushed. The loop ends at the first clean round.
+10. **Review loop (up to 2 rounds by default, local).** Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the affected packages. Concrete file/line findings are fixed by Sonnet; Opus is used only after repeated failure on the same finding. Nothing is committed or pushed. The loop ends at the first clean round.
 11. **Final checks, push, and draft PR.** Lint, type check, tests, and `terraform fmt -check` run one last time for every package that changed since its last passing check. Only when they pass do you see the commit message, files, checks table, review table, and payload hash for approval. The CLI then commits and pushes (never force), and `story-git` creates the draft PR from the same hashed payload with the repository's PR template.
 12. **Jira comment.** You approve the comment text before it is posted. It contains the PR link, branch, subtasks, check and review summary, and open items.
 13. **Wrap-up.** The orchestrator prints the final state table, the PR URL, the subtask keys, the check and review tables, any open items, and the next command.
@@ -181,6 +186,9 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 | Command | Effect |
 |---|---|
 | `/story OCEAN-1234` | Runs all 13 steps, or resumes from the last unfinished step. |
+| `/story-plan OCEAN-1234` | Runs steps 1-6 in a focused planning session. |
+| `/story-build OCEAN-1234` | Runs steps 7-10 in a focused implementation/review session. |
+| `/story-ship OCEAN-1234` | Runs steps 11-13 in a focused publishing/wrap-up session. |
 | `/story OCEAN-1234 lite` | Small, clear stories: skips steps 1-3, max 2 review rounds. Questions and approvals stay. |
 | `/story OCEAN-1234 deep-review` | Adds the separate step 8 deep review before the checks. |
 | `/story OCEAN-1234 from=7` | Resumes at step 7 (for example in a new session after step 6). |
@@ -225,7 +233,10 @@ Write protocol for every Jira or GitHub write: write preflight -> duplicate chec
 
 | Location | Purpose |
 |---|---|
-| `.opencode/commands/story.md` | `/story` command |
+| `.opencode/commands/story.md` | `/story` full-flow and resume command |
+| `.opencode/commands/story-plan.md` | `/story-plan` steps 1-6 |
+| `.opencode/commands/story-build.md` | `/story-build` steps 7-10 |
+| `.opencode/commands/story-ship.md` | `/story-ship` steps 11-13 |
 | `.opencode/tools/story-flow/story_flow.py` | Deterministic helper CLI (see its `README.md`) |
 | `docs/<KEY>/workflow-state.json` | Canonical state; `workflow-state.md` is a generated status dashboard with progress, steps, checks, reviews, and open items. Do not edit the Markdown by hand. |
 | `docs/<KEY>/payloads/`, `approvals/`, `execution-log.jsonl` | Exact gate payloads, hash-bound approvals, CLI call log |
