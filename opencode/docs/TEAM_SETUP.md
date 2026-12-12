@@ -26,6 +26,7 @@ Models used by the configured workflow: `claude-opus-5.5` (planning and coding),
 
 [Graphify](https://github.com/Graphify-Labs/graphify) is optional. Its local code-only graph helps agents locate code and dependencies; it does not replace source review. The installer can install the official `graphifyy[terraform]` package with `uv` or `pipx`. If unavailable or a graph build fails, Story Flow falls back to normal search.
 
+
 ## 2. Install with one command
 
 To build the initial graph during a global install, first enter the project checkout, then run:
