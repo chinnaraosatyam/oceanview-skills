@@ -44,7 +44,7 @@ flowchart TD
     end
 
     subgraph HARDEN[" 4 · Harden (local, nothing pushed) "]
-        S9["9 · Checks: lint · type-check · tests · terraform fmt<br/><small>lambda-check · claude-sonnet-5.5</small>"]
+        S9["9 · Checks: lint · type-check · tests · terraform fmt<br/><small>story_flow.py · no AI</small>"]
         S10["10 · Local review round r of 4<br/><small>code-review · gpt-6.2-sol</small>"]
         F10{{"Bugs / errors?"}}:::ask
         FX["Fix → re-run lint + tests<br/><small>story-implementer · claude-opus-5.5<br/>lambda-check · claude-sonnet-5.5</small>"]
@@ -53,7 +53,7 @@ flowchart TD
     end
 
     subgraph SHIP[" 5 · Ship "]
-        S11a["11 · Final checks: lint · type-check · tests · terraform fmt<br/><small>lambda-check · claude-sonnet-5.5</small>"]
+        S11a["11 · Final checks: lint · type-check · tests · terraform fmt<br/><small>story_flow.py · no AI</small>"]
         G11{{"⛔ All green → push + draft PR?"}}:::gate
         S11["11 · Commit, push, draft PR → release/vN<br/><small>story_flow.py commit/push (no AI) · story-git PR · gpt-6-luna</small>"]
         S11a --> G11 --> S11
@@ -101,9 +101,9 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | 6 | Prepare | Confirm and save the plan | `story-flow` | `mai-code-2` | `docs/plans/<KEY>-plan.md` | ⛔ Confirm |
 | 7 | Build | Implement the plan with tests | `story-implementer` | `claude-opus-5.5` | Code and tests | — |
 | 8 | Build | Optional deep review, only with `deep-review` (skipped by default; round 1 of step 10 is the full review) | `code-review` | `gpt-6.2-sol` | `docs/reports/*.html` | Pick fixes |
-| 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | `lambda-check` | `claude-sonnet-5.5` | Checks table | Must pass |
-| 10 | Harden | Local review loop of 4 rounds: review, fix, **re-run lint and tests** | `code-review` + `story-implementer` + `lambda-check` | `gpt-6.2-sol` / `claude-opus-5.5` / `claude-sonnet-5.5` | Round table | — |
-| 11 | Ship | **Final lint and tests**, then commit, push, and open a draft PR to `release/vN` | `lambda-check` + `story-git` | `claude-sonnet-5.5` / `gpt-6-luna` | PR URL | ⛔ Push + PR |
+| 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | CLI; `lambda-check` for fixes | None / `claude-sonnet-5.5` | Checks table | Must pass or accepted |
+| 10 | Harden | Local review loop: review, fix, **rerun checks** | `code-review` + `story-implementer` + CLI | `gpt-6.2-sol` / `claude-opus-5.5` | Round table | — |
+| 11 | Ship | **Final checks**, then commit, push, and open a draft PR to `release/vN` | CLI + `story-git` | None / `gpt-6-luna` | PR URL | ⛔ Push + PR |
 | 12 | Close | Comment the PR link on the story | `story-jira` | `claude-haiku-5.5` | Jira comment | ⛔ Post |
 | 13 | Close | Wrap-up report and final state | `story-flow` | `mai-code-2` | `docs/<KEY>/workflow-state.md` | — |
 
@@ -112,9 +112,9 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | Step | What runs | Agent |
 |---|---|---|
 | 7 | `task ... format` for each touched package (formatting only) | `story-implementer` |
-| 9 | Lint, type check, tests with coverage, `terraform fmt -check` for each touched package | `lambda-check` |
-| 10 | The same checks again for every package changed by a review fix, in each round | `lambda-check` |
-| 11 | The same checks one final time for every touched package, before anything is committed or pushed | `lambda-check` |
+| 9 | Lint, type check, tests with coverage, and applicable `terraform fmt -check` | CLI; `lambda-check` only for fixes |
+| 10 | The same checks for every package changed by a review fix | CLI; `lambda-check` only for fixes |
+| 11 | Recheck packages without a fresh pass before publishing | CLI; `lambda-check` only for fixes |
 
 Nothing reaches GitHub until step 11, after the review loop and the final checks pass.
 
@@ -136,14 +136,16 @@ Nothing reaches GitHub until step 11, after the review loop and the final checks
 
 ## Code graph (graphify)
 
-The kit installer also installs the [Graphify](https://github.com/Graphify-Labs/graphify) CLI (`uv tool install "graphifyy[terraform]"`; skip with `--no-graphify`). At the start of each run, and again after step 7, the orchestrator runs:
+The kit installer can install the [Graphify](https://github.com/Graphify-Labs/graphify) CLI (`uv tool install "graphifyy[terraform]"`; skip installation and graph building with `--no-graphify`). It builds an initial graph for a `--repo` install, or a global install started inside a checkout named `oceanview_amazonconnect`. Otherwise it warns and the first story attempts the build. At the start of each run, and again after step 7, the orchestrator runs:
 
 ```bash
-graphify extract <REPO> --code-only --out <REPO>/.git/graphify
+graphify extract <REPO> --code-only --out <absolute-git-dir>/graphify
 ```
 
+`<absolute-git-dir>` is from `git rev-parse --absolute-git-dir`, so this also works in a Git worktree.
+
 - **Local only.** `--code-only` uses tree-sitter parsing. No model is called and no code leaves the machine.
-- **Never committed.** The graph lives in the git directory (`.git/graphify/graphify-out/graph.json`), so the repository needs no `.gitignore` change.
+- **Never committed.** The graph lives under `<absolute-git-dir>/graphify/graphify-out/graph.json`, so the repository needs no `.gitignore` change.
 - **Incremental.** Later runs re-parse only the files that changed.
 - **Read-only for subagents.** `subtask-planner`, `story-planner`, `story-implementer`, and `code-review` receive `graph=<path>` and use the `graphify` skill's read commands (`def`, `callers`, `affected`, `tests`, `importers`, `outline`, `path`, `explain`, `query`). They cannot build, install, or hook graphify.
 - **Optional.** If graphify is missing or the build fails, the workflow warns once and continues with `grep` and `explore`.
@@ -168,7 +170,7 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 6. **Confirm and save.** You review the goal, success criteria, out-of-scope items, risks, and steps, then choose **Confirm**, **Edit**, or **Cancel**. The approved plan is saved with checkboxes.
 7. **Implement.** The implementer works step by step, using the repository workflows and instructions. It adds tests and formats each touched package. It never commits or pushes.
 8. **Optional deep review.** Skipped by default, because round 1 of the review loop (step 10) is already a full level-3 review. Add `deep-review` to run it before the checks; you then pick which findings are fixed.
-9. **Checks.** Each touched package goes through lint, type check, tests (with coverage), and `terraform fmt -check`, in parallel. Minimal fixes are applied locally. The workflow does not continue until all checks pass, unless you accept a failure as an open item.
+9. **Checks.** The CLI runs lint, type check, tests (with coverage), and applicable `terraform fmt -check` for each touched package, sequentially and without an AI call. On failures, `lambda-check` can apply minimal fixes, followed by another scripted run. The workflow does not continue until all checks pass, unless you accept a failure as an open item.
 10. **Review loop (up to 4 rounds, local).** Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the affected packages. Nothing is committed or pushed. The loop ends at the first clean round.
 11. **Final checks, push, and draft PR.** Lint, type check, tests, and `terraform fmt -check` run one last time for every package that changed since its last passing check. Only when they pass do you see the commit message, files, checks table, review table, and payload hash for approval. The CLI then commits and pushes (never force), and `story-git` creates the draft PR from the same hashed payload with the repository's PR template.
 12. **Jira comment.** You approve the comment text before it is posted. It contains the PR link, branch, subtasks, check and review summary, and open items.
@@ -198,7 +200,7 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 | Init, validate, and update `workflow-state.json` (atomic, locked); render `workflow-state.md` | Approval gates and questions to you (`story-flow`) |
 | Pick the resume step (`next`) | Code changes and fixes (`story-implementer`) |
 | Branch name (`branch-name`) | Reviews (`code-review`) |
-| Package fingerprints, which checks must rerun, cache freshness | Lint/test runs with small fixes (`lambda-check`) |
+| Package checks, fingerprints, which checks must rerun, cache freshness | Small fixes when checks fail (`lambda-check`) |
 | Save exact payloads with SHA-256, verify hashes, issue approval tokens | Jira subtasks and comments via Atlassian MCP (`story-jira`) |
 | Read-only preflight for git, Jira (`acli`), GitHub | Draft PR via GitHub MCP (`story-git action=pr`) |
 | Duplicate checks, operation ledger, commit and push | |
@@ -225,7 +227,7 @@ Write protocol for every Jira or GitHub write: write preflight -> duplicate chec
 |---|---|
 | `.opencode/commands/story.md` | `/story` command |
 | `.opencode/tools/story-flow/story_flow.py` | Deterministic helper CLI (see its `README.md`) |
-| `docs/<KEY>/workflow-state.json` | Canonical state; `workflow-state.md` is rendered from it |
+| `docs/<KEY>/workflow-state.json` | Canonical state; `workflow-state.md` is a generated status dashboard with progress, steps, checks, reviews, and open items. Do not edit the Markdown by hand. |
 | `docs/<KEY>/payloads/`, `approvals/`, `execution-log.jsonl` | Exact gate payloads, hash-bound approvals, CLI call log |
 | `.opencode/agents/story-flow.md` | Orchestrator, which also runs steps 6 and 13 |
 | `.opencode/agents/subtask-planner.md` | Steps 1–2 |
@@ -238,4 +240,4 @@ Write protocol for every Jira or GitHub write: write preflight -> duplicate chec
 | `.opencode/skills/ultracave/SKILL.md` | Token-saving chat voice |
 | `.opencode/skills/rtk/SKILL.md` | Token-saving shell output via RTK (`rtk git diff`, `rtk task ... test`) |
 | `.opencode/skills/graphify/SKILL.md` | Read-only code graph lookups (`graphify def/callers/affected/tests --graph <path>`) |
-| `<REPO>/.git/graphify/graphify-out/graph.json` | Local code graph built by the orchestrator (never committed) |
+| `<absolute-git-dir>/graphify/graphify-out/graph.json` | Local code graph built by the installer or orchestrator (never committed) |

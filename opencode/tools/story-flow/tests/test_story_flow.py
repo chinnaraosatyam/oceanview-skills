@@ -3,12 +3,14 @@
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -120,10 +122,21 @@ class StoryTests(unittest.TestCase):
         self.assertEqual((story_dir / ".gitignore").read_text(), "*\n")
         state = json.loads((story_dir / "workflow-state.json").read_text())
         self.assertEqual(state["steps"]["1"]["status"], "skipped")
-        self.assertIn("| 4 | Feature branch | todo |", (story_dir / "workflow-state.md").read_text())
+        self.assertIn("| 4 | Feature branch | ⚪ To do |", (story_dir / "workflow-state.md").read_text())
         self.assertTrue((story_dir / "execution-log.jsonl").exists())
         code, r = cli("init", *self.base)
         self.assertEqual(r["state"], "existing")
+
+    def test_init_preserves_existing_markdown_without_json(self) -> None:
+        story_dir = self.repo / "docs" / KEY
+        story_dir.mkdir(parents=True)
+        state_md = story_dir / "workflow-state.md"
+        state_md.write_text("Existing story state\n")
+        code, result = cli("init", *self.base)
+        self.assertEqual(code, 3)
+        self.assertIn("refusing to overwrite", result["error"])
+        self.assertEqual(state_md.read_text(), "Existing story state\n")
+        self.assertFalse((story_dir / "workflow-state.json").exists())
 
     def test_existing_gitignore_left_unchanged(self) -> None:
         story_dir = self.repo / "docs" / KEY
@@ -144,6 +157,25 @@ class StoryTests(unittest.TestCase):
         _, r = cli("next", *self.base, "--deep-review")
         self.assertEqual(r["step"], 8)
 
+    def test_status_dashboard_reflects_progress_and_blockers(self) -> None:
+        cli("init", *self.base)
+        cli("state", *self.base, "set", "--field", "summary=Add callback")
+        cli("state", *self.base, "set-step", "--step", "1", "--status", "done")
+        cli("state", *self.base, "set-step", "--step", "2", "--status", "failed", "--output", "Needs review")
+        text = (self.repo / "docs" / KEY / "workflow-state.md").read_text()
+        self.assertIn("# Story status · OCEAN-1234", text)
+        self.assertIn("| Summary | Add callback |", text)
+        self.assertIn("1 done · 0 skipped · 0 in progress · 1 failed", text)
+        self.assertIn("| 1 | Identify gaps | ✅ Done |", text)
+        self.assertIn("| 2 | Plan subtasks | ❌ Failed |", text)
+        self.assertIn("Step 2: Plan subtasks (default review mode)", text)
+
+    def test_status_dashboard_escapes_table_values(self) -> None:
+        cli("init", *self.base)
+        cli("state", *self.base, "set", "--field", "summary=First | second")
+        text = (self.repo / "docs" / KEY / "workflow-state.md").read_text()
+        self.assertIn(r"First \| second", text)
+
     def test_invalid_state_rejected(self) -> None:
         cli("init", *self.base)
         path = self.repo / "docs" / KEY / "workflow-state.json"
@@ -159,7 +191,8 @@ class StoryTests(unittest.TestCase):
         cli("state", *self.base, "set", "--field", "packages=demo")
         _, r = cli("checks", *self.base, "needed")
         self.assertEqual(r["needed"], ["demo"])
-        cli("checks", *self.base, "record", "--result", "pass")
+        before = sf.fingerprint_package(self.repo, "demo")
+        cli("checks", *self.base, "record", "--result", "pass", "--before", before)
         _, r = cli("checks", *self.base, "needed")
         self.assertEqual(r["needed"], [])
         (self.repo / "lambdas/packages/demo/src/__pycache__").mkdir()
@@ -170,6 +203,73 @@ class StoryTests(unittest.TestCase):
         _, r = cli("checks", *self.base, "needed")
         self.assertEqual(r["needed"], ["demo"])
 
+    def test_check_fingerprint_covers_shared_terraform_and_config(self) -> None:
+        initial = sf.fingerprint_package(self.repo, "demo")
+        shared = self.repo / "lambdas/packages/common_test"
+        shared.mkdir()
+        (shared / "lib.py").write_text("x = 1\n")
+        shared_hash = sf.fingerprint_package(self.repo, "demo")
+        self.assertNotEqual(initial, shared_hash)
+        tf = self.repo / "terraform/resources/lambdas/demo"
+        tf.mkdir(parents=True)
+        (tf / "main.tf").write_text("resource {}\n")
+        tf_hash = sf.fingerprint_package(self.repo, "demo")
+        self.assertNotEqual(shared_hash, tf_hash)
+        (self.repo / "ruff.toml").write_text("line-length = 100\n")
+        self.assertNotEqual(tf_hash, sf.fingerprint_package(self.repo, "demo"))
+
+    def test_check_pass_requires_stable_precheck_fingerprint(self) -> None:
+        cli("init", *self.base)
+        code, _ = cli("checks", *self.base, "record", "--package", "demo", "--result", "pass")
+        self.assertEqual(code, 2)
+        before = sf.fingerprint_package(self.repo, "demo")
+        (self.repo / "lambdas/packages/demo/src/app.py").write_text("x = 3\n")
+        code, _ = cli("checks", *self.base, "record", "--package", "demo", "--result", "pass", "--before", before)
+        self.assertEqual(code, 4)
+        cli("checks", *self.base, "record", "--package", "demo", "--result", "accepted")
+        self.assertEqual(cli("checks", *self.base, "needed", "--package", "demo")[1]["needed"], ["demo"])
+
+    def test_scripted_checks_record_success_and_failure(self) -> None:
+        cli("init", *self.base)
+        (self.repo / "lambdas/packages/demo/Taskfile.yaml").write_text('version: "3"\n')
+        tf = self.repo / "terraform/resources/lambdas/demo"
+        tf.mkdir(parents=True)
+        calls = []
+
+        def fake_run(command: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, "passed", "")
+
+        with patch.object(sf, "run", side_effect=fake_run):
+            code, result = cli("checks", *self.base, "run", "--package", "demo")
+        self.assertEqual(code, 0)
+        self.assertEqual([row["check"] for row in result["packages"][0]["checks"]],
+                         ["lint", "type-check", "test", "terraform-fmt"])
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(cli("checks", *self.base, "needed", "--package", "demo")[1]["needed"], [])
+
+        def fail_run(command: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(command, 1, "test failed", "")
+
+        with patch.object(sf, "run", side_effect=fail_run):
+            code, result = cli("checks", *self.base, "run", "--package", "demo")
+        self.assertEqual(code, 1)
+        self.assertIn("test failed", result["packages"][0]["checks"][0]["output"])
+        self.assertEqual(cli("checks", *self.base, "needed", "--package", "demo")[1]["needed"], ["demo"])
+
+    def test_scripted_checks_detect_changes_during_run(self) -> None:
+        cli("init", *self.base)
+        (self.repo / "lambdas/packages/demo/Taskfile.yaml").write_text('version: "3"\n')
+
+        def change_during_check(command: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+            (self.repo / "lambdas/packages/demo/src/app.py").write_text("changed\n")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        with patch.object(sf, "run", side_effect=change_during_check):
+            code, result = cli("checks", *self.base, "run", "--package", "demo")
+        self.assertEqual(code, 1)
+        self.assertFalse(result["packages"][0]["stable"])
+
     def test_cache_freshness(self) -> None:
         cache = self.tmp / "cache"
         cli_out = cli("cache", "stamp", "--repo", str(self.repo), "--cache", str(cache), "--package", "demo")
@@ -177,6 +277,20 @@ class StoryTests(unittest.TestCase):
         self.assertTrue(cli("cache", "check", "--repo", str(self.repo), "--cache", str(cache))[1]["fresh"])
         (self.repo / "lambdas/packages/demo/src/app.py").write_text("x = 3\n")
         self.assertEqual(cli("cache", "check", "--repo", str(self.repo), "--cache", str(cache))[1]["stale"], ["demo"])
+
+    def test_cache_is_stale_when_head_changes(self) -> None:
+        cache = self.tmp / "cache"
+        cli("cache", "stamp", "--repo", str(self.repo), "--cache", str(cache), "--package", "demo")
+        sh(self.repo, "git", "commit", "-q", "--allow-empty", "-m", "new head")
+        _, result = cli("cache", "check", "--repo", str(self.repo), "--cache", str(cache))
+        self.assertFalse(result["fresh"])
+        self.assertTrue(result["head_changed"])
+
+    def test_checks_reject_empty_or_invalid_packages(self) -> None:
+        cli("init", *self.base)
+        self.assertEqual(cli("checks", *self.base, "run")[0], 2)
+        self.assertEqual(cli("checks", *self.base, "run", "--package", "../demo")[0], 2)
+        self.assertEqual(cli("checks", *self.base, "run", "--package", "demo")[0], 2)
 
     def _approved_publish(self) -> tuple[str, str]:
         cli("init", *self.base)
@@ -300,7 +414,7 @@ class StoryTests(unittest.TestCase):
         cli("state", *self.base, "add-review", "--round", "1", "--findings", "1/2/0", "--fixed", "3", "--checks", "pass")
         cli("state", *self.base, "add-open-item", "--text", "Follow-up X")
         _, r = cli("report", *self.base, "--kind", "handoff", "--write")
-        self.assertIn("| 1 | 1/2/0 | 3 | pass | - |", r["markdown"])
+        self.assertIn("| 1 | 1/2/0 | 3 | pass | — |", r["markdown"])
         self.assertIn(f"/story {KEY} from=1", r["markdown"])
         self.assertTrue((self.repo / "docs" / KEY / "handoff.md").exists())
 
@@ -308,6 +422,82 @@ class StoryTests(unittest.TestCase):
         _, token = self._approved_publish()
         cli("publish", *self.base, "commit", "--token", token)
         self.assertNotIn(token, (self.repo / "docs" / KEY / "execution-log.jsonl").read_text())
+
+
+@unittest.skipUnless(HAS_GIT and shutil.which("bash"), "git and bash required")
+class InstallerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.tmp = Path(self.tmpdir.name)
+        self.repo = self.tmp / "oceanview_amazonconnect"
+        self.repo.mkdir()
+        sh(self.repo, "git", "init", "-q")
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.log = self.tmp / "graphify.log"
+        graphify = self.bin / "graphify"
+        graphify.write_text(
+            '#!/usr/bin/env bash\n'
+            'printf "%s\\n" "$*" >> "$GRAPH_TEST_LOG"\n'
+            '[[ "${GRAPH_TEST_FAIL:-0}" == 1 ]] && exit 1\n'
+            'while [[ $# -gt 0 ]]; do\n'
+            '  if [[ "$1" == --out ]]; then out="$2"; shift 2; else shift; fi\n'
+            'done\n'
+            'mkdir -p "$out/graphify-out"\n'
+            'printf "{}\\n" > "$out/graphify-out/graph.json"\n'
+        )
+        graphify.chmod(0o755)
+        opencode = self.bin / "opencode"
+        opencode.write_text('#!/usr/bin/env bash\nprintf "  x atlassian\\n  x github\\n"\n')
+        opencode.chmod(0o755)
+        self.env = {**os.environ, "PATH": f"{self.bin}:{os.environ.get('PATH', '')}",
+                    "XDG_CONFIG_HOME": str(self.tmp / "config"), "GRAPH_TEST_LOG": str(self.log)}
+        self.installer = Path(__file__).resolve().parents[3] / "install.sh"
+
+    def install(self, cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["bash", str(self.installer), *args], cwd=cwd, env=self.env,
+                              capture_output=True, text=True, check=False)
+
+    def test_repo_install_builds_code_only_graph(self) -> None:
+        result = self.install(self.tmp, "--repo", str(self.repo))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertTrue((self.repo / ".git/graphify/graphify-out/graph.json").is_file())
+        self.assertIn("--code-only", self.log.read_text())
+        self.assertIn("Code graph ready", result.stdout)
+
+    def test_repo_install_supports_git_worktree(self) -> None:
+        sh(self.repo, "git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+           "commit", "-q", "--allow-empty", "-m", "initial")
+        worktree = self.tmp / "worktree_demo"
+        sh(self.repo, "git", "worktree", "add", "-q", "-b", "test-branch", str(worktree))
+        gitdir = Path(sh(worktree, "git", "rev-parse", "--absolute-git-dir"))
+        result = self.install(self.tmp, "--repo", str(worktree))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertTrue((gitdir / "graphify/graphify-out/graph.json").is_file())
+
+    def test_global_install_builds_from_checkout_only(self) -> None:
+        result = self.install(self.repo, "--global")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertTrue((self.repo / ".git/graphify/graphify-out/graph.json").is_file())
+
+    def test_global_install_elsewhere_does_not_pick_a_checkout(self) -> None:
+        result = self.install(self.tmp, "--global")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertFalse(self.log.exists())
+        self.assertIn("Not inside an oceanview_amazonconnect checkout", result.stdout)
+
+    def test_no_graphify_and_check_do_not_build(self) -> None:
+        self.assertEqual(self.install(self.tmp, "--repo", str(self.repo), "--no-graphify").returncode, 0)
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.install(self.repo, "--check").returncode, 0)
+        self.assertFalse(self.log.exists())
+
+    def test_graph_failure_warns_without_failing_install(self) -> None:
+        self.env["GRAPH_TEST_FAIL"] = "1"
+        result = self.install(self.tmp, "--repo", str(self.repo))
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("Code graph build failed", result.stdout)
 
 
 if __name__ == "__main__":

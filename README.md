@@ -25,6 +25,8 @@ After installing:
 | Install into one repository checkout only | `... \| bash -s -- --repo /path/to/oceanview_amazonconnect` |
 | Uninstall | `... \| bash -s -- --uninstall` |
 
+The installer also copies the deterministic Story Flow helper CLI ([`opencode/tools/story-flow`](opencode/tools/story-flow/README.md)) to `<base>/tools/story-flow/`; rerun the install line to refresh it.
+
 ## GitHub Copilot agents
 
 This directory contains reusable GitHub Copilot agents for the OceanView Amazon Connect project. They provide focused workflows for Lambda development, service packages, code review, and AWS cost analysis.

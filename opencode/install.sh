@@ -6,7 +6,7 @@
 #   ./install.sh --repo /path/to/oceanview_amazonconnect   # project-local (<repo>/.opencode)
 #   ./install.sh --check                       # only verify prerequisites and MCP status
 #   ./install.sh --uninstall                   # remove the kit from ~/.config/opencode
-#   add --no-graphify to skip installing the graphify CLI (code graph, optional)
+#   add --no-graphify to skip installing Graphify and building the code graph
 #
 # Existing files that differ are backed up as <file>.bak.<timestamp> before being replaced.
 set -euo pipefail
@@ -69,6 +69,26 @@ install_graphify() {
     return
   fi
   command -v graphify >/dev/null 2>&1 || warn "graphify is not on PATH yet. Run: uv tool update-shell (or pipx ensurepath), then open a new shell."
+}
+
+build_graph() { # repo root; best-effort, local code only
+  local repo="$1" gitdir output
+  [[ $NO_GRAPHIFY -eq 1 ]] && { info "Skipping code graph (--no-graphify)"; return 0; }
+  if ! command -v graphify >/dev/null 2>&1; then
+    warn "Graphify is not on PATH; Story Flow will use normal search until it is available."
+    return 0
+  fi
+  if ! gitdir="$(git -C "$repo" rev-parse --absolute-git-dir 2>/dev/null)"; then
+    warn "Cannot resolve the git directory; skipping code graph."
+    return 0
+  fi
+  output="$gitdir/graphify"
+  info "Building local code-only graph for $repo"
+  if (cd "$repo" && graphify extract "$repo" --code-only --out "$output") && [[ -f "$output/graphify-out/graph.json" ]]; then
+    ok "Code graph ready: $output/graphify-out/graph.json"
+  else
+    warn "Code graph build failed or produced no graph.json; Story Flow will retry or use normal search."
+  fi
 }
 
 copy_file() { # src dst
@@ -170,13 +190,24 @@ case "$MODE" in
     install_into "${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
     setup_mcp_global
     install_graphify
+    if [[ $NO_GRAPHIFY -eq 1 ]]; then
+      info "Skipping code graph (--no-graphify)"
+    elif GRAPH_REPO="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null)" && [[ "$(basename "$GRAPH_REPO")" == "oceanview_amazonconnect" ]]; then
+      build_graph "$GRAPH_REPO"
+    else
+      warn "Not inside an oceanview_amazonconnect checkout; install from that checkout to build its graph now. Story Flow will build it on its first run."
+    fi
     ;;
   repo)
-    [[ -n "$TARGET" && -d "$TARGET/.git" ]] || die "--repo needs the path to a git checkout of oceanview_amazonconnect"
-    [[ "$(basename "$(cd "$TARGET" && pwd)")" == "oceanview_amazonconnect" ]] || warn "repo folder is not named oceanview_amazonconnect"
+    [[ -n "$TARGET" && -d "$TARGET" ]] || die "--repo needs the path to a git checkout of oceanview_amazonconnect"
+    TARGET="$(cd "$TARGET" && pwd -P)"
+    REPO_TOP="$(git -C "$TARGET" rev-parse --show-toplevel 2>/dev/null)" || die "--repo needs the root of a git checkout"
+    [[ "$TARGET" == "$(cd "$REPO_TOP" && pwd -P)" ]] || die "--repo must point to the checkout root, not a subdirectory"
+    [[ "$(basename "$TARGET")" == "oceanview_amazonconnect" ]] || warn "repo folder is not named oceanview_amazonconnect"
     install_into "$TARGET/.opencode"
     write_repo_config "$TARGET/.opencode"
     install_graphify
+    build_graph "$TARGET"
     ;;
   check) ;;
 esac

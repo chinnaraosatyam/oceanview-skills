@@ -211,9 +211,9 @@
       <div class="badge">9</div>
       <div class="card">
         <span class="phase-label">Harden · local</span>
-        <h4>Checks: lint, type check, tests <span class="gate">Must pass</span></h4>
-        <p><b>This is where lint and tests run.</b> Every touched Lambda package goes through lint, type check, and tests (with coverage), plus <code>terraform fmt -check</code>. Packages are checked in parallel, and minimal fixes are applied locally. The workflow does not continue until every check passes, unless you accept a failure as an open item.</p>
-        <div class="meta"><span class="tag agent">lambda-check (per package)</span><span class="tag model">claude-sonnet-5.5</span><span class="tag out">checks table</span></div>
+        <h4>Checks: lint, type check, tests <span class="gate">Must pass or be accepted</span></h4>
+        <p><b>Checks run without an AI call.</b> The CLI runs each touched Lambda package's lint, type check, tests (with coverage), and <code>terraform fmt -check</code> when its Terraform directory exists. Packages run sequentially. If a check fails, <code>lambda-check</code> can apply minimal fixes, followed by another scripted run. The workflow stops on failures unless you accept them as open items; non-Lambda changes need appropriate separate checks.</p>
+        <div class="meta"><span class="tag agent">story_flow.py · checks run</span><span class="tag model">no AI</span><span class="tag agent">lambda-check · fixes only</span><span class="tag out">checks table</span></div>
       </div>
     </div>
 
@@ -228,7 +228,7 @@
           <span class="box">Fix</span><span class="arr">➜</span>
           <span class="box">Lint + tests</span><span class="arr">↻ ×4</span>
         </div>
-        <div class="meta"><span class="tag agent">code-review</span><span class="tag model">gpt-6.2-sol</span><span class="tag agent">story-implementer · fix</span><span class="tag model">claude-opus-5.5</span><span class="tag agent">lambda-check</span><span class="tag model">claude-sonnet-5.5</span></div>
+        <div class="meta"><span class="tag agent">code-review</span><span class="tag model">gpt-6.2-sol</span><span class="tag agent">story-implementer · fix</span><span class="tag model">claude-opus-5.5</span><span class="tag agent">story_flow.py · recheck</span><span class="tag model">no AI</span></div>
       </div>
     </div>
 
@@ -237,8 +237,8 @@
       <div class="card">
         <span class="phase-label">Ship</span>
         <h4>Final checks, push, and draft PR <span class="gate">⛔ Gate</span></h4>
-        <p>Lint, type check, tests, and <code>terraform fmt -check</code> run one final time for every package that changed since its last passing check. Only when they pass do you see the commit message, file list, checks table, review table, and payload hash for approval. The deterministic CLI then commits and pushes (never force), and a <b>draft</b> pull request into <code>release/vN</code> is opened through the GitHub MCP server from the same hashed payload, using the repository's PR template. Force-pushes and merges are blocked.</p>
-        <div class="meta"><span class="tag agent">lambda-check</span><span class="tag model">claude-sonnet-5.5</span><span class="tag agent">story_flow.py · commit/push</span><span class="tag model">no AI</span><span class="tag agent">story-git · pr</span><span class="tag model">gpt-6-luna</span><span class="tag out">PR URL</span></div>
+        <p>The CLI reruns checks for packages without a fresh pass; unchanged passing results can be reused. A failure must be fixed or explicitly accepted as an open item. You review the commit message, file list, checks table, review table, and payload hash before approving publication. The deterministic CLI then commits and pushes (never force), and a <b>draft</b> pull request into <code>release/vN</code> is opened through the GitHub MCP server from the same hashed payload, using the repository's PR template. Force-pushes and merges are blocked.</p>
+        <div class="meta"><span class="tag agent">story_flow.py · checks / commit / push</span><span class="tag model">no AI</span><span class="tag agent">story-git · pr</span><span class="tag model">gpt-6-luna</span><span class="tag out">PR URL</span></div>
       </div>
     </div>
 
@@ -263,6 +263,10 @@
     </div>
   </div>
 
+  <h2>Local code graph (Graphify)</h2>
+  <p>The installer builds a local code-only graph for a <code>--repo</code> install, or a global install started inside a checkout named <code>oceanview_amazonconnect</code>. If no checkout or Graphify CLI is available, installation continues and Story Flow can build the graph later or use normal search. <code>--no-graphify</code> skips both installation and graph building.</p>
+  <p>The graph lives under <code>&lt;absolute-git-dir&gt;/graphify/graphify-out/graph.json</code>, including for Git worktrees. Story Flow refreshes it at the start of a run and after implementation. Agents verify facts in source; reviews, checks and approval gates are unchanged.</p>
+
   <h2>Agent and model map</h2>
   <table>
     <tr><th>#</th><th>Step</th><th>Agent</th><th>Model</th><th>Writes to</th><th>Gate</th></tr>
@@ -274,9 +278,9 @@
     <tr><td>6</td><td>Confirm &amp; save plan</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>⛔ Yes</td></tr>
     <tr><td>7</td><td>Implement</td><td><code>story-implementer</code></td><td><code>claude-opus-5.5</code></td><td>code</td><td>—</td></tr>
     <tr><td>8</td><td>Deep review (optional, <code>deep-review</code>)</td><td><code>code-review</code></td><td><code>gpt-6.2-sol</code></td><td>report</td><td>Pick fixes</td></tr>
-    <tr><td>9</td><td>Lint, type check, tests</td><td><code>lambda-check</code></td><td><code>claude-sonnet-5.5</code></td><td>code (minimal)</td><td>Must pass</td></tr>
-    <tr><td>10</td><td>Local review loop ×4 (+ lint/tests)</td><td><code>code-review</code> + <code>story-implementer</code> + <code>lambda-check</code></td><td><code>gpt-6.2-sol</code> / <code>claude-opus-5.5</code> / <code>claude-sonnet-5.5</code></td><td>code</td><td>—</td></tr>
-    <tr><td>11</td><td>Final checks + commit/push (CLI) + draft PR</td><td><code>lambda-check</code> + <code>story_flow.py</code> + <code>story-git</code></td><td><code>claude-sonnet-5.5</code> / no AI / <code>gpt-6-luna</code></td><td>GitHub</td><td>⛔ Yes</td></tr>
+    <tr><td>9</td><td>Lint, type check, tests, applicable Terraform fmt</td><td><code>story_flow.py</code>; <code>lambda-check</code> for fixes</td><td>no AI / <code>claude-sonnet-5.5</code></td><td>check state; code if fixed</td><td>Must pass or be accepted</td></tr>
+    <tr><td>10</td><td>Local review loop ×4 (+ checks)</td><td><code>code-review</code> + <code>story-implementer</code> + CLI</td><td><code>gpt-6.2-sol</code> / <code>claude-opus-5.5</code> / no AI</td><td>code</td><td>—</td></tr>
+    <tr><td>11</td><td>Final checks + commit/push (CLI) + draft PR</td><td><code>story_flow.py</code> + <code>story-git</code></td><td>no AI / <code>gpt-6-luna</code></td><td>GitHub</td><td>⛔ Yes</td></tr>
     <tr><td>12</td><td>Jira comment</td><td><code>story-jira</code></td><td><code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
     <tr><td>13</td><td>Wrap-up report</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>—</td></tr>
   </table>
@@ -288,11 +292,12 @@
     <tr><td>Parse <code>/story</code> input; resolve REPO and <code>OWNER/NAME</code></td><td>Gap analysis and subtask plan</td></tr>
     <tr><td>Create <code>docs/&lt;KEY&gt;/</code> and its <code>.gitignore</code></td><td>Implementation plan and questions</td></tr>
     <tr><td>Init, validate, update state (atomic, locked); pick the resume step</td><td>Approval gates and questions to you</td></tr>
-    <tr><td>Branch name, package fingerprints, check and cache freshness</td><td>Code changes and fixes</td></tr>
-    <tr><td>Exact payloads with SHA-256, hash-bound approval tokens</td><td>Reviews; lint/test runs with small fixes</td></tr>
+    <tr><td>Branch name, package checks and fingerprints, check and cache freshness</td><td>Code changes and fixes</td></tr>
+    <tr><td>Exact payloads with SHA-256, hash-bound approval tokens</td><td>Reviews; small fixes when checks fail</td></tr>
     <tr><td>Read-only preflight (git, <code>acli</code>, GitHub REST GET), duplicate checks</td><td>Jira subtasks/comments via Atlassian MCP</td></tr>
     <tr><td>Commit and push, operation ledger, failure classes, two-identical-failure cap, execution log, handoff/final reports</td><td>Draft PR via GitHub MCP</td></tr>
   </table>
+  <p><b>Check freshness:</b> A pass is reused only when the package fingerprint is unchanged before and after the checks. The fingerprint includes the package, all <code>common_*</code> and <code>service_*</code> packages, its Terraform directory, <code>ruff.toml</code>, and <code>pytest.toml</code>, including untracked files. Generated coverage and cache files are excluded; symlinks are rejected. Accepted failures are open items, not cached passes. Taskfiles can install development dependencies and write coverage artifacts.</p>
   <p><b>Duplicate detection scope:</b> <code>branch</code> checks local and remote git; <code>pr</code> reads open PRs through the GitHub REST API; <code>jira-comment</code> checks the ledger and, when <code>acli</code> is available, the story's comments. <code>subtasks</code> checks the <b>local ledger only</b> and does not query Jira; <code>story-jira</code> separately skips summaries that already exist on the story.</p>
   <p><b>Write protocol:</b> write preflight → duplicate check → save exact payload → you approve the shown hash → 30-minute token → ledger <code>begin</code>/<code>done</code>/<code>fail</code>. Subagents get <code>payload=&lt;path&gt;</code> and <code>sha256=&lt;hash&gt;</code> and verify the hash with the CLI before writing. Done operations are skipped on rerun, so a partial publish resumes safely. Two identical failures block the operation until you decide. The <code>acli</code> Jira comment is a fallback only after an MCP failure and a separate approval.</p>
   <div class="grid2">
@@ -330,7 +335,7 @@
     <tr><td><code>docs/&lt;KEY&gt;/subtasks/*.md</code></td><td>2–3</td><td>One file per subtask, with its Jira description</td></tr>
     <tr><td><code>docs/plans/&lt;KEY&gt;-plan.md</code></td><td>6–7</td><td>Approved implementation plan, with step checkboxes</td></tr>
     <tr><td><code>docs/reports/*.html</code></td><td>8, 10</td><td>Code review reports</td></tr>
-    <tr><td><code>docs/&lt;KEY&gt;/workflow-state.md</code></td><td>all</td><td>Step status, branch, PR URL, and models used (rendered from <code>workflow-state.json</code>)</td></tr>
+    <tr><td><code>docs/&lt;KEY&gt;/workflow-state.md</code></td><td>all</td><td>Generated status dashboard: progress, steps, branch, PR, checks, reviews and open items. Derived from <code>workflow-state.json</code>; do not edit by hand.</td></tr>
     <tr><td><code>docs/&lt;KEY&gt;/payloads/</code>, <code>approvals/</code>, <code>execution-log.jsonl</code></td><td>3, 11, 12, all</td><td>Exact gate payloads, hash-bound approvals, CLI call log (never committed)</td></tr>
   </table>
 

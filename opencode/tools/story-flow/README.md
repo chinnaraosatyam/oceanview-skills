@@ -29,11 +29,15 @@ backed up as `*.bak.<timestamp>`). The agent looks for the CLI in
 | File | Purpose |
 |---|---|
 | `workflow-state.json` | Canonical state (validated on every read, written atomically under a lock) |
-| `workflow-state.md` | Rendered view of the state; never edit by hand |
+| `workflow-state.md` | Generated status dashboard with progress, steps, checks, reviews, and open items; never edit by hand |
 | `payloads/<kind>.payload` | Exact bytes shown to the user at a gate (`subtasks`, `publish`, `jira-comment`) |
 | `approvals/<kind>.json` | Approval token bound to the payload SHA-256, expires after 30 min |
 | `execution-log.jsonl` | One line per CLI call (tokens are never logged) |
 | `handoff.md` / `final.md` | Reports from `report --write` |
+
+If `workflow-state.md` exists without `workflow-state.json`, `init` stops rather
+than overwriting the existing Markdown. Preserve the old state and decide how to
+resume; it is not automatically migrated.
 
 ## Commands
 
@@ -50,7 +54,11 @@ $SF state $S set --field feature_branch=... --field packages=a,b --field session
 $SF state $S add-review --round 1 --findings 1/2/0 --fixed 3 --checks pass --report <path>
 $SF state $S add-open-item --text "..."
 $SF fingerprint --repo $REPO --package <pkg>
-$SF checks $S needed | record --result pass|fail|accepted [--package p]
+$SF checks $S needed                              # packages without a fresh pass
+$SF checks $S run [--package p]                   # run checks, record results; no AI
+$SF fingerprint --repo $REPO --package p          # capture BEFORE external checks
+$SF checks $S record --package p --result pass --before <fingerprint>
+$SF checks $S record --package p --result fail|accepted
 $SF cache stamp|check --repo $REPO --cache <dir> [--package p]
 $SF preflight $S --check git --check jira --check github [--write]
 $SF dup-check $S --kind branch --branch <name> | --kind pr | --kind jira-comment | --kind subtasks
@@ -62,6 +70,27 @@ $SF op $S begin|done|fail --kind publish --op pr --token <t> [--ref URL] [--erro
 $SF jira-comment-acli $S --token <t>          # approved fallback only
 $SF report $S --kind handoff|final [--write]
 ```
+
+### Automated package checks
+
+`checks run` runs each selected package's Taskfile `lint`, `type-check` and
+`test`, followed by `terraform fmt -check` when the package Terraform directory
+exists. It returns compact JSON with failing output (last 4,000 characters),
+and captures a test summary when available. It makes no source fixes; invoke
+`lambda-check` only for failures that need fixes and run the checks again.
+Taskfiles may install development dependencies and write coverage artifacts.
+Checks run sequentially and can take up to 20 minutes each. Missing packages or
+Taskfiles fail rather than being treated as passing; non-Lambda changes require
+separate appropriate checks.
+
+A pass is cached only if the fingerprint is unchanged from before to after the
+checks. It includes the package, all `common_*` and `service_*` packages, the
+package Terraform directory, `ruff.toml`, and `pytest.toml`, including
+untracked files. Generated coverage/cache files are excluded. Symlinks in those
+inputs are rejected rather than silently skipped. An accepted failure remains an
+open item and is never reused as a pass. Existing fingerprints are invalidated
+by this version. For external checks, capture `fingerprint` immediately before
+the check and provide its value as `--before`; if files change, rerun.
 
 ### Publish payload (`--kind publish`)
 
