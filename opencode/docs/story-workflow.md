@@ -167,7 +167,7 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 
 ## Step details
 
-1. **Identify gaps.** The planner reads the story, its epic, and every linked story through the Atlassian MCP server, then scans the repository. It lists gaps, risks, and assumptions. You answer each one; nothing is assumed.
+1. **Identify gaps.** `story_flow.py jira-context` uses `acli` to save a compact, ignored snapshot of the story, parent chain and directly linked issues. The planner reads that snapshot rather than calling Atlassian MCP, then scans the repository. It identifies gaps and missing snapshot data; you answer blocking questions. A fetch failure stops the step rather than reusing stale data.
 2. **Plan subtasks.** In the same session as step 1 (nothing is fetched twice), the planner splits the story into ordered, independently deliverable subtasks. Each subtask has a product description, a tech spec, a pattern reference, and acceptance criteria. The plan includes a C4 diagram, and duplicates of existing subtasks are flagged.
 3. **Create subtasks.** You see the exact summaries, links, parent, and issue type. Only after you choose **Create in Jira** are the subtasks created, linked, and verified. Subtasks that already exist are skipped.
 4. **Feature branch.** `story_flow.py create-branch` checks the worktree, fetches origin, selects the requested or highest numeric `origin/release/vN`, checks local and remote duplicates, creates a non-tracking branch, and records the result in state. The name uses up to five non-filler summary words, lowercase kebab-case, max 50 characters. Example: "Add callback option to the queue flow" -> `feature/OCEAN-1234-add-callback-option-queue-flow`. Dirty trees, missing releases, and duplicates stop for a user decision; existing branches are not automatically adopted.
@@ -203,7 +203,7 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 
 | Done by the CLI (no AI) | Done by AI agents |
 |---|---|
-| Parse `/story` input, resolve REPO and `OWNER/NAME` | Gap analysis and subtask plan (`subtask-planner`) |
+| Parse `/story` input, resolve REPO and `OWNER/NAME`, fetch Jira planning context through `acli` | Gap analysis and subtask plan (`subtask-planner`) |
 | Create `docs/<KEY>/` and its `.gitignore` | Implementation plan and questions (`story-planner`) |
 | Init, validate, and update `workflow-state.json` (atomic, locked); render `workflow-state.md` | Approval gates and questions to you (`story-flow`) |
 | Pick the resume step (`next`) | Code changes and fixes (`story-implementer`) |
@@ -216,13 +216,13 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 
 Duplicate detection scope: `branch` checks local and remote git, `pr` reads open PRs through the GitHub REST API, `jira-comment` checks the ledger and, when `acli` is available, the story's comments. `subtasks` checks the **local ledger only** and does not query Jira; `story-jira` separately skips summaries that already exist on the story.
 
-**Not implemented:** prefetching Jira context with `acli`, deterministic `acli` subtask creation, and a `gh`-based `story_flow.py ship` command. `/story-ship` is an OpenCode phase command, not the proposed helper command. The existing MCP subtask and PR writers and approval gates remain in use. Graphify queries are read-only and agents must not read or grep `graph.json`; an automatically generated `graph-slice.txt` is not currently provided. Token-saving percentages for these proposed changes have not been measured.
+**Not implemented:** deterministic `acli` subtask creation and a `gh`-based `story_flow.py ship` command. `/story-ship` is an OpenCode phase command, not the proposed helper command. The existing MCP subtask and PR writers and approval gates remain in use. Graphify queries are read-only and agents must not read or grep `graph.json`; an automatically generated `graph-slice.txt` is not currently provided. Token-saving percentages for these proposed changes have not been measured.
 
 Write protocol: preflight -> save and show the exact payload -> approve its hash -> the operation runs through the ledger. Subtask and PR subagents verify the saved payload before writing. For comments, `jira-comment-post` verifies approval, checks comments, and records an in-progress operation before posting; uncertain outcomes require human inspection and must not be blindly retried. Approval tokens expire after 30 minutes.
 
 ## Safety rules
 
-- Jira reads and subtask creation use Atlassian MCP; approved comments use `acli`. Authenticate both before starting the workflow. An inconclusive comment lookup or uncertain write stops for human inspection.
+- Step 1 Jira context and approved comments use `acli`; subtask creation and other Jira reads may use Atlassian MCP. Authenticate both before starting the workflow. An inconclusive comment lookup or uncertain write stops for human inspection.
 - GitHub writes go through the GitHub MCP server (PR) or the CLI's approved `git push`, never `gh`. The CLI reads GitHub only with REST GET requests.
 - Force-push, merge, rebase, `terraform apply`, and AWS calls are blocked by agent permissions and by the CLI.
 - Existing Jira issues are never edited, transitioned, assigned, or deleted.
@@ -241,6 +241,7 @@ Write protocol: preflight -> save and show the exact payload -> approve its hash
 | `.opencode/commands/story-ship.md` | `/story-ship` steps 11-13 |
 | `.opencode/tools/story-flow/story_flow.py` | Deterministic helper CLI (see its `README.md`) |
 | `docs/<KEY>/workflow-state.json` | Canonical state; `workflow-state.md` is a generated status dashboard with progress, steps, checks, reviews, and open items. Do not edit the Markdown by hand. |
+| `docs/<KEY>/jira-context.md` | Timestamped, ignored Jira snapshot for the planner; contains sensitive source data and omits comments and attachments. |
 | `docs/<KEY>/payloads/`, `approvals/`, `execution-log.jsonl` | Exact gate payloads, hash-bound approvals, CLI call log |
 | `.opencode/agents/story-flow.md` | Orchestrator, which also runs steps 6 and 13 |
 | `.opencode/agents/subtask-planner.md` | Steps 1–2 |

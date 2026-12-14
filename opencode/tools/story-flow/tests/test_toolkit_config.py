@@ -21,6 +21,16 @@ class ToolkitConfigTests(unittest.TestCase):
         self.assertNotIn("resource: lambda-check", text)
         self.assertIn("`$SF checks $S needed`", text)
 
+    def test_story_planner_uses_prefetched_jira_context(self) -> None:
+        orchestrator = (ROOT / "opencode" / "agents" / "story-flow.md").read_text()
+        step = orchestrator.split("### 1. Identify gaps", 1)[1].split("### 2.", 1)[0]
+        self.assertIn("$SF jira-context $S", step)
+        self.assertIn("jira_context=", step)
+        planner = (ROOT / "opencode" / "agents" / "subtask-planner.md").read_text()
+        self.assertIn('action: atlassian_*\n    resource: "*"\n    effect: deny', planner)
+        self.assertNotIn("action: atlassian_getJiraIssue", planner)
+        self.assertIn("never call Atlassian MCP or `acli`", planner)
+
     def test_story_branch_uses_helper(self) -> None:
         text = (ROOT / "opencode" / "agents" / "story-flow.md").read_text()
         step = text.split("### 4. Create feature branch", 1)[1].split("### 5.", 1)[0]

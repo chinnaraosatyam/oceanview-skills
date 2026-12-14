@@ -73,7 +73,7 @@ opencode</code></pre>
   <h2>The 13 workflow steps</h2>
   <table>
     <tr><th>#</th><th>Step</th><th>What it does</th></tr>
-    <tr><td>1</td><td>Identify gaps</td><td>Find missing requirements, risks, assumptions, and open questions.</td></tr>
+    <tr><td>1</td><td>Identify gaps</td><td>Prefetch Jira context with <code>acli</code>; the planner reads the ignored snapshot and identifies missing requirements, risks, assumptions, and questions.</td></tr>
     <tr><td>2</td><td>Plan subtasks</td><td>Split the story into ordered deliverables with acceptance criteria and dependencies.</td></tr>
     <tr><td>3</td><td>Create Jira subtasks</td><td><span class="gate">Approval required</span> <code>story-jira</code> creates approved subtasks and Blocks links through Atlassian MCP.</td></tr>
     <tr><td>4</td><td>Create feature branch</td><td><code>story_flow.py create-branch</code> creates a feature branch from the requested or latest numeric release; it stops on a dirty worktree or duplicate.</td></tr>

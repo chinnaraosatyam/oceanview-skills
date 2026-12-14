@@ -656,6 +656,97 @@ class StoryTests(unittest.TestCase):
             self.assertIn("uncertain", result["error"])
         self.assertEqual(mock_run.call_count, 3)  # two lookups, one attempted create
 
+    def test_jira_context_fetches_parent_links_and_preserves_descriptions(self) -> None:
+        cli("init", *self.base)
+        issues = {
+            KEY: {"key": KEY, "fields": {"summary": "Add login", "status": {"name": "Open"},
+                "description": {"type": "doc", "content": [{"type": "paragraph", "content": [
+                    {"type": "text", "text": "See spec", "marks": [{"type": "link", "attrs": {"href": "https://example.com/spec"}}]}]}]},
+                "parent": {"key": "OCEAN-1"}, "issuelinks": [{"type": {"inward": "is blocked by", "outward": "blocks"},
+                    "inwardIssue": {"key": "OCEAN-2"}}],
+                "subtasks": [{"key": "OCEAN-3", "fields": {"summary": "Existing", "issuetype": {"name": "Sub-task"}}}],
+                "customfield_12345": "Login succeeds"}},
+            "OCEAN-1": {"key": "OCEAN-1", "fields": {"summary": "Epic", "status": {"name": "In Progress"}, "parent": None, "description": "Epic details"}},
+            "OCEAN-2": {"key": "OCEAN-2", "fields": {"summary": "Blocker", "status": {"name": "Open"}, "description": "Blocker details"}},
+        }
+        with patch.object(sf, "fetch_jira_issue", side_effect=lambda story, key, field: issues[key]) as fetch:
+            code, result = cli("jira-context", *self.base, "--acceptance-field", "customfield_12345")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(fetch.call_count, 3)
+        text = (self.repo / "docs" / KEY / "jira-context.md").read_text()
+        for expected in ("OCEAN-1: Epic", "OCEAN-2: Blocker", "is blocked by OCEAN-2", "OCEAN-3: Existing", "https://example.com/spec", "Login succeeds"):
+            self.assertIn(expected, text)
+        self.assertFalse(result["comments_included"])
+        self.assertNotIn("fields", result)
+
+    def test_jira_context_missing_relations_are_reported_unknown(self) -> None:
+        cli("init", *self.base)
+        issue = {"key": KEY, "fields": {"summary": "Example", "status": {"name": "Open"}}}
+        with patch.object(sf, "fetch_jira_issue", return_value=issue):
+            code, result = cli("jira-context", *self.base)
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["missing_fields"], ["parent", "issuelinks", "subtasks", f"description of {KEY}"])
+        text = (self.repo / "docs" / KEY / "jira-context.md").read_text()
+        self.assertIn("issuelinks: not returned by Jira; unknown", text)
+        self.assertIn("Description\n\nNot returned by Jira; unknown", text)
+
+    def test_jira_context_rejects_bad_link_without_writing(self) -> None:
+        cli("init", *self.base)
+        issue = {"key": KEY, "fields": {"summary": "Example", "status": {"name": "Open"},
+                 "issuelinks": [{"type": {"name": "Blocks"}, "outwardIssue": {"key": "bad/key"}}]}}
+        with patch.object(sf, "fetch_jira_issue", return_value=issue):
+            code, result = cli("jira-context", *self.base)
+        self.assertEqual(code, 1, result)
+        self.assertFalse((self.repo / "docs" / KEY / "jira-context.md").exists())
+
+    def test_jira_context_failure_preserves_existing_file(self) -> None:
+        cli("init", *self.base)
+        path = self.repo / "docs" / KEY / "jira-context.md"
+        path.write_text(sf.JIRA_CONTEXT_MARKER + "\nold context\n")
+        with patch.object(sf, "fetch_jira_issue", side_effect=sf.CliError("offline", 1)):
+            code, result = cli("jira-context", *self.base)
+        self.assertEqual(code, 1, result)
+        self.assertEqual(path.read_text(), sf.JIRA_CONTEXT_MARKER + "\nold context\n")
+
+    def test_jira_context_preserves_unmanaged_file(self) -> None:
+        cli("init", *self.base)
+        path = self.repo / "docs" / KEY / "jira-context.md"
+        path.write_text("user content\n")
+        with patch.object(sf, "fetch_jira_issue") as fetch:
+            code, result = cli("jira-context", *self.base)
+        self.assertEqual(code, 4, result)
+        self.assertEqual(path.read_text(), "user content\n")
+        fetch.assert_not_called()
+
+    def test_jira_context_rejects_symlinked_destination(self) -> None:
+        cli("init", *self.base)
+        target = self.tmp / "user-file"
+        target.write_text("keep\n")
+        path = self.repo / "docs" / KEY / "jira-context.md"
+        path.symlink_to(target)
+        with patch.object(sf, "fetch_jira_issue") as fetch:
+            code, result = cli("jira-context", *self.base)
+        self.assertEqual(code, 4, result)
+        self.assertEqual(target.read_text(), "keep\n")
+        fetch.assert_not_called()
+
+    def test_jira_context_invalid_field_is_rejected(self) -> None:
+        cli("init", *self.base)
+        code, result = cli("jira-context", *self.base, "--acceptance-field", "not-a-custom-field")
+        self.assertEqual(code, 2, result)
+
+    def test_acli_jira_fetch_requests_required_fields(self) -> None:
+        issue = {"key": KEY, "fields": {"summary": "Example", "status": {"name": "Open"}}}
+        with patch.object(sf, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(issue), "")) as runner:
+            result = sf.fetch_jira_issue(sf.Story(self.repo, KEY), KEY, "customfield_12345")
+        self.assertEqual(result, issue)
+        command = runner.call_args.args[0]
+        self.assertIn("--json", command)
+        fields = command[command.index("--fields") + 1]
+        self.assertIn("issuelinks", fields)
+        self.assertIn("parent", fields)
+        self.assertIn("customfield_12345", fields)
+
     def test_jira_comment_draft_saves_exact_text_and_resets_changed_approval(self) -> None:
         cli("init", *self.base)
         cli("state", *self.base, "set", "--field", "pr_url=https://github.com/o/n/pull/42",

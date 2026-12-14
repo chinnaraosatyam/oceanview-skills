@@ -14,7 +14,7 @@ Install the following tools before the workflow:
 - **RTK** (recommended) — compresses Git and shell output. Agents fall back to plain commands if RTK is unavailable.
 - **Graphify** (optional) — builds a local code graph for faster repository navigation.
 - **uv or pipx** — used only if the installer needs to install Graphify.
-- **Atlassian CLI (`acli`)** — required for posting approved Jira comments.
+- **Atlassian CLI (`acli`)** — required for Jira planning context and posting approved Jira comments.
 
 You also need:
 
@@ -156,7 +156,7 @@ Optional supported inputs include:
 
 ### 1. Identify gaps
 
-The planner reads the Jira story, linked issues, and relevant code. It reports missing requirements, assumptions, risks, and unknowns. Answer every blocking question instead of assuming the result.
+The helper fetches the story, parent chain and directly linked issues through `acli` into ignored `docs/<KEY>/jira-context.md`. The planner reads this snapshot and relevant code, then reports missing requirements, assumptions, risks, and unknowns. The snapshot omits comments and attachments. A fetch failure stops the step; answer blocking questions instead of assuming missing details.
 
 ### 2. Plan subtasks
 

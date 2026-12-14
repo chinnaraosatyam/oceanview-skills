@@ -68,7 +68,7 @@ The graph can take time to build. Code-only extraction runs locally without a mo
 
 ## 4. Sign in to the MCP servers
 
-**Atlassian (Jira).** Jira reads and subtask creation use Atlassian MCP (OAuth); approved comments use `acli`. Install `acli`, authenticate it for the same Jira site, and check `acli jira auth status` before posting a comment.
+**Atlassian (Jira).** Step 1 planning context and approved comments use `acli`; subtask creation and other Jira reads may use Atlassian MCP (OAuth). Install `acli`, authenticate it for the same Jira site, and check `acli jira auth status` before starting a story.
 1. Open OpenCode inside your `oceanview_amazonconnect` checkout.
 2. Run `/mcps`, select `atlassian`, and sign in in the browser.
 3. Check that `opencode mcp list` shows `✓ atlassian connected`.

@@ -133,7 +133,7 @@
       <div class="card">
         <span class="phase-label">Discover</span>
         <h4>Identify the gaps for the story <span class="gate">Questions</span></h4>
-        <p>The planner reads the story, its epic, and every linked story through the Atlassian MCP server, then scans the repository for related code. It lists every gap, risk, and assumption. The orchestrator asks you about each one and records your answers.</p>
+        <p><code>story_flow.py jira-context</code> uses authenticated <code>acli</code> to save a compact, ignored snapshot of the story, parent chain and directly linked issues. The planner reads it without Atlassian MCP, then scans the repository. Missing fields are unknown; failed fetches stop rather than reuse stale context.</p>
         <div class="meta"><span class="tag agent">subtask-planner · mode=gaps</span><span class="tag model">claude-sonnet-5.5</span><span class="tag out">docs/&lt;KEY&gt;/gaps.md</span></div>
       </div>
     </div>
@@ -299,7 +299,7 @@
     <tr><td>Commit and push, operation ledger, failure classes, two-identical-failure cap, execution log, handoff/final reports</td><td>Draft PR via GitHub MCP</td></tr>
   </table>
   <p><b>Check freshness:</b> A pass is reused only when the package fingerprint is unchanged before and after the checks. The fingerprint includes the package, all <code>common_*</code> and <code>service_*</code> packages, its Terraform directory, <code>ruff.toml</code>, and <code>pytest.toml</code>, including untracked files. Generated coverage and cache files are excluded; symlinks are rejected. Accepted failures are open items, not cached passes. Taskfiles can install development dependencies and write coverage artifacts.</p>
-  <p><b>Not implemented:</b> <code>acli</code> Jira context prefetch or subtask creation, a <code>gh</code>-based <code>story_flow.py ship</code> command, and an automatically generated Graphify slice. <code>/story-ship</code> is an OpenCode phase command, not the proposed helper command. Existing MCP writers and approval gates remain in use.</p>
+  <p><b>Not implemented:</b> <code>acli</code> subtask creation, a <code>gh</code>-based <code>story_flow.py ship</code> command, and an automatically generated Graphify slice. <code>/story-ship</code> is an OpenCode phase command, not the proposed helper command. Existing MCP writers and approval gates remain in use.</p>
   <p><b>Duplicate detection scope:</b> <code>branch</code> checks local and remote git; <code>pr</code> reads open PRs through the GitHub REST API; <code>jira-comment</code> checks the ledger and, when <code>acli</code> is available, the story's comments. <code>subtasks</code> checks the <b>local ledger only</b> and does not query Jira; <code>story-jira</code> separately skips summaries that already exist on the story.</p>
   <p><b>Write protocol:</b> write preflight → duplicate check → save exact payload → you approve the shown hash → 30-minute token → ledger <code>begin</code>/<code>done</code>/<code>fail</code>. Subagents get <code>payload=&lt;path&gt;</code> and <code>sha256=&lt;hash&gt;</code> and verify the hash with the CLI before writing. Done operations are skipped on rerun, so a partial publish resumes safely. Two identical failures block the operation until you decide. Approved comments use <code>acli</code>; an inconclusive duplicate check or uncertain write stops for human inspection.</p>
   <div class="grid2">
@@ -322,7 +322,7 @@
     <div class="panel">
       <h3>Safety rules</h3>
       <ul>
-        <li>Jira subtasks use Atlassian MCP; approved comments use <code>acli</code>. Authenticate both before using the workflow.</li>
+        <li>Jira context prefetch and approved comments use <code>acli</code>; subtask creation and other Jira reads may use Atlassian MCP. Authenticate both before using the workflow.</li>
         <li>GitHub PRs go through the GitHub MCP server; commit and push run only through the CLI with an approval token. Never <code>gh</code>.</li>
         <li>Force-push, merge, rebase, <code>terraform apply</code>, and AWS calls are blocked.</li>
         <li>Existing Jira issues are never edited, transitioned, or deleted.</li>

@@ -38,6 +38,15 @@ permissions:
     resource: "*"
     effect: deny
   - action: shell
+    resource: "test -f *story_flow.py*"
+    effect: allow
+  - action: shell
+    resource: "python3 *story_flow.py init *"
+    effect: allow
+  - action: shell
+    resource: "python3 *story_flow.py jira-context *"
+    effect: allow
+  - action: shell
     resource: "acli jira workitem view*"
     effect: allow
   - action: shell
@@ -110,11 +119,11 @@ After every save, list everything to the user: a table `File | Contents | Status
 
 ## Workflow
 1. **Resolve input.** Accept a story key or Jira URL. If missing, ask for it and stop.
-2. **Plan first.** Launch the `subtask-planner` subagent with the story key and any context the user gave. Wait for its full report, then save it as described in **Saved Plan Files** and list the files.
+2. **Plan first.** Locate `story_flow.py` in `REPO/.opencode/tools/story-flow/`, else `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/tools/story-flow/`; if missing, tell the user to reinstall the kit and stop. Run `python3 <helper> init --repo <REPO> --key <KEY>`, then `python3 <helper> jira-context --repo <REPO> --key <KEY>`. On failure, stop; never silently reuse stale context. Show missing fields and launch `subtask-planner` with the story key, `REPO=<REPO>`, and `jira_context=<REPO>/docs/<KEY>/jira-context.md`. Wait for its report, then save it as described in **Saved Plan Files** and list the files.
 3. **Present the plan.** Show the story purpose, story dependencies, `[A]` -> `[B]` -> `[C]` order, gaps and risks, the C4 diagram, and the subtask overview table (name + product description). Keep the detailed specs available but do not dump them unless asked.
 4. **Check for duplicates.** Compare planned summaries with the story's existing subtasks (from the planner or `acli jira workitem view <KEY> --fields subtasks`). Flag overlaps and ask whether to skip, keep, or rename them.
 5. **Clarify gaps (mandatory).** Use the `question` tool for every `GAP`, every `ASSUMPTION`, every item the planner marked unverified, and every unresolved story dependency, plus confirmation of: subtask list and order, project key, subtask issue type name, and optional labels or assignee. Batch related questions; offer concrete options taken from the plan. Do not assume anything you are not 100% sure about — ask instead. Ask follow-ups until no blocking gap remains, or until the user explicitly accepts it as an open item that will be written into the subtask's **Open questions** section.
-6. **Revise.** If answers change scope, order, or specs, re-run `subtask-planner` with the answers, or apply the change yourself when it is local and clear. Update the saved files, show the updated overview, and list the files. For `plan <KEY>`, stop here.
+6. **Revise.** If answers change scope, order, or specs, re-run `subtask-planner` with the answers, or apply the change yourself when it is local and clear. Before launching a new planner session, refresh `jira-context` and pass its absolute path; stop on failure. Update the saved files, show the updated overview, and list the files. For `plan <KEY>`, stop here.
 7. **Approval gate (mandatory).** Show the final ordered list of exact summaries, the planned `Blocks` links, the parent story, and the project. Ask with the `question` tool: **Create in Jira / Edit / Cancel**. Do nothing in Jira until the user selects **Create in Jira**.
 8. **Create subtasks in strict order** (`[A]` items first, then `[B]`, …):
    - Write one ADF JSON file per subtask to `/tmp/opencode/jira-subtasks/<STORY_KEY>-<order>.json` using the `acli jira workitem create --generate-json` structure: `projectKey`, `type` (confirmed subtask type), `parentIssueId` (story key), `summary`, `description` (ADF), and optional `labels`/`assignee`.
