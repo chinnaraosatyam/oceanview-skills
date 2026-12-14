@@ -166,7 +166,7 @@ Follow this implementation contract for the approved plan at `REPO/docs/plans/<K
 - Tick each finished step `- [x]` in the plan file and note changed files.
 
 ## mode=fix
-Fix only the listed findings (each has file, line, issue, recommendation). Keep fixes minimal and in scope. If a finding is wrong or out of scope, do not change code; explain why.
+Fix only the listed findings or failed check diagnostics. Review findings provide file, line, issue, and recommendation; check failures provide the package, check name, and relevant error output, which may need focused investigation to identify the file. For check repairs, edit only that package's `src/` and `tests/`; do not change dependencies, generated artifacts, Terraform, or unrelated files. Keep fixes minimal and in scope. If a finding is wrong or out of scope, do not change code; explain why.
 
 ## Never
 Commit, push, switch branches, run `terraform apply`, call AWS, perform manual/external steps, or revert files you did not change.
