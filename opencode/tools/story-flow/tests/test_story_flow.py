@@ -261,6 +261,51 @@ class StoryTests(unittest.TestCase):
         self.assertIn("test failed", result["packages"][0]["checks"][0]["output"])
         self.assertEqual(cli("checks", *self.base, "needed", "--package", "demo")[1]["needed"], ["demo"])
 
+    def test_scripted_checks_continue_after_check_failure(self) -> None:
+        cli("init", *self.base)
+        (self.repo / "lambdas/packages/demo/Taskfile.yaml").write_text('version: "3"\n')
+        calls = []
+
+        def fail_lint(command: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 1 if command[-1] == "lint" else 0, "diagnostic", "")
+
+        with patch.object(sf, "run", side_effect=fail_lint):
+            code, result = cli("checks", *self.base, "run", "--package", "demo")
+        self.assertEqual(code, 1)
+        self.assertEqual([row["result"] for row in result["packages"][0]["checks"]], ["fail", "pass", "pass"])
+        self.assertEqual(len(calls), 3)
+
+    def test_scripted_checks_stop_when_command_cannot_start(self) -> None:
+        cli("init", *self.base)
+        (self.repo / "lambdas/packages/demo/Taskfile.yaml").write_text('version: "3"\n')
+        terraform = self.repo / "terraform/resources/lambdas/demo"
+        terraform.mkdir(parents=True)
+
+        def missing_task(command: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(command, 127, "", "task: command not found")
+
+        with patch.object(sf, "run", side_effect=missing_task) as runner:
+            code, result = cli("checks", *self.base, "run", "--package", "demo")
+        self.assertEqual(code, 1)
+        checks = result["packages"][0]["checks"]
+        self.assertEqual([row["result"] for row in checks], ["fail", "skipped", "skipped", "skipped"])
+        self.assertIn("task: command not found", checks[0]["output"])
+        self.assertEqual(runner.call_count, 1)
+        self.assertEqual(cli("checks", *self.base, "needed", "--package", "demo")[1]["needed"], ["demo"])
+
+    def test_scripted_checks_handle_startup_os_error(self) -> None:
+        cli("init", *self.base)
+        (self.repo / "lambdas/packages/demo/Taskfile.yaml").write_text('version: "3"\n')
+        with patch.object(sf, "run", side_effect=PermissionError("permission denied")) as runner:
+            code, result = cli("checks", *self.base, "run", "--package", "demo")
+        self.assertEqual(code, 1)
+        checks = result["packages"][0]["checks"]
+        self.assertEqual([row["result"] for row in checks], ["fail", "skipped", "skipped"])
+        self.assertIn("permission denied", checks[0]["output"])
+        self.assertEqual(runner.call_count, 1)
+        self.assertEqual(cli("checks", *self.base, "needed", "--package", "demo")[1]["needed"], ["demo"])
+
     def test_scripted_checks_detect_changes_during_run(self) -> None:
         cli("init", *self.base)
         (self.repo / "lambdas/packages/demo/Taskfile.yaml").write_text('version: "3"\n')

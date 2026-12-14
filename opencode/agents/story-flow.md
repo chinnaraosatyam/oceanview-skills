@@ -43,9 +43,6 @@ permissions:
   - action: subagent
     resource: code-review
     effect: allow
-  - action: subagent
-    resource: lambda-check
-    effect: allow
   - action: edit
     resource: "*"
     effect: deny
@@ -211,7 +208,7 @@ Use the `atlassian` MCP server; `acli` only through the approved fallback in the
 Launch each subagent with the `subagent` tool and set its `model` parameter exactly as below. The user explicitly requested a model per step, sized to the work:
 
 - **Large** (`claude-opus-5.5`): exceptional fix escalation after Sonnet fails twice on the same finding.
-- **Medium** (`claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2`): planning, implementation, routine fixes, code reviews, checks, and orchestration.
+- **Medium** (`claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2`): planning, implementation, routine fixes, code reviews, and orchestration. Checks run without a model.
 - **Small** (`claude-haiku-5.5`, `mai-code-2-flash`, `gpt-6-luna`): mechanical steps that write an already approved payload (Jira create/comment, git branch/commit/push, PR) and `explore` searches.
 
 Cost rules: do not use `gpt-6.2-astra` (twice the price of `claude-opus-5.5`) unless the user asks for it. `#low`/`#medium`/`#high` is the reasoning effort; reasoning tokens are billed as output, so keep mechanical steps on `#low`.
@@ -229,12 +226,12 @@ Reviews use a different model family (GPT) than the implementer (Claude), so fin
 | 7 | Implement | `story-implementer` | Medium | `github-copilot/claude-sonnet-5.5` |
 | 8 | Deep review (only with `deep-review`; skipped by default) | `code-review` (level 3, local) | Medium | `github-copilot/gpt-6.2-sol#high` |
 | 8 fix | Fix chosen findings (only with `deep-review`) | `story-implementer` (`mode=fix`) | Medium | `github-copilot/claude-sonnet-5.5#medium` |
-| 9 | Checks: lint, type-check, tests, Terraform fmt | `$SF checks run`; `lambda-check` only for fixes | None / Medium | `github-copilot/claude-sonnet-5.5#low` for fixes |
+| 9 | Checks: lint, type-check, tests, Terraform fmt | `$SF checks run`; `story-implementer` only for fixable failures | None / Medium | `github-copilot/claude-sonnet-5.5#medium` for fixes |
 | 10 round 1 | Full review of all changes | `code-review` (level 3, local) | Medium | `github-copilot/gpt-6.2-sol#medium` |
 | 10 round 2+ | Re-review of files changed by fixes, max 2 default rounds / 4 explicit rounds | same `code-review` session | Medium | `github-copilot/gpt-6.2-sol#medium` |
 | 10 fix | Fix concrete findings | `story-implementer` (`mode=fix`) | Medium | `github-copilot/claude-sonnet-5.5#medium` |
 | 10 fix escalation | Escalate only after Sonnet fails twice on the same finding | `story-implementer` (`mode=fix`) | Large | `github-copilot/claude-opus-5.5#medium` |
-| 10 re-check | Checks after fixes | `$SF checks run`; `lambda-check` only for fixes | None / Medium | `github-copilot/claude-sonnet-5.5#low` for fixes |
+| 10 re-check | Checks after fixes | `$SF checks run`; `story-implementer` only for fixable failures | None / Medium | `github-copilot/claude-sonnet-5.5#medium` for fixes |
 | 11 | Final checks, commit, push, draft PR | `$SF checks run`, `$SF publish`, then `story-git` (`action=pr`) | None / Small | `github-copilot/mai-code-2-flash#low` for PR |
 | 12 | Comment PR link on story | `story-jira` (`action=comment`) | Small | `github-copilot/claude-haiku-5.5#low` |
 | 13 | Wrap-up report | you (orchestrator) | Medium | `github-copilot/mai-code-2` (session model) |
@@ -242,7 +239,7 @@ Reviews use a different model family (GPT) than the implementer (Claude), so fin
 
 Use subagents wisely:
 - Use Sonnet for implementation and routine fixes; do not use Small models for code changes or Large models for mechanical work. Use Opus for fix escalation only as specified in the table.
-- Run independent launches in parallel (for example `lambda-check` for several packages in steps 9-11).
+- Run independent subagent launches in parallel when safe. The check CLI serializes runs through the story state lock; do not launch concurrent checks for the same story.
 - Reuse a subagent session (`sessionID`) for follow-ups (step 5 answers, repeated fixes) instead of starting a fresh one, so the context is not rebuilt.
 - Pass file paths (`gaps.md`, `plan.md`, plan file, report path) instead of pasting their content into prompts.
 
@@ -284,19 +281,22 @@ Skipped by default: mark it `skipped` (round 1 of step 10 is the full review) an
 
 Nothing is committed or pushed in steps 7-10. All work stays local on the feature branch until step 11.
 
+### Check failures (steps 9-11)
+Checks always run through `$SF checks $S run`; never launch `lambda-check` in Story Flow. For failed lint, type-check or tests with actionable code diagnostics, continue the existing `story-implementer` session (`sessionID`) in `mode=fix`, or launch it if unavailable. Pass `REPO`, `branch`, package, failed check names and their relevant `output` excerpts from the CLI result. Request minimal fixes only in that package's `src/` and `tests/`; do not change dependencies, generated artifacts, Terraform, or unrelated files. Then rerun `$SF checks $S run --package <p>` and use its new before/after fingerprint. Limit repair attempts to three per check. If a command cannot start, output indicates a missing prerequisite (including tools launched by `task`), a check times out, or the repair limit is reached, stop and ask **Retry / Accept as open item / Stop** instead of treating infrastructure errors as source fixes. Terraform formatting is verification-only: report failures, do not automatically edit Terraform or run `terraform fmt`. Record explicitly accepted failures as `accepted`, never as passing. An unstable fingerprint is a failure; rerun the checks.
+
 ### 9. Checks (tests and lint run here)
-Record touched Lambda packages with `$SF state $S set --field packages=...` from the implementer report. Run `$SF checks $S run` to execute lint, type-check, tests (with coverage), and applicable `terraform fmt -check` without an agent; it records results and a before/after fingerprint. Show the compact results table. If checks fail, launch `lambda-check` only for affected packages (`<package> REPO=<REPO> voice=ultracave tools=rtk`) to apply minimal fixes, then rerun `$SF checks $S run --package <p>`; use `story-implementer mode=fix` for failures it cannot fix. Do not go on to step 10 until every check passes, unless the user explicitly accepts a failure as an open item and records it as `accepted`. An unstable fingerprint is a failure; rerun the checks. If no Lambda packages were touched, explicitly assess and run applicable non-package checks rather than treating an empty package list as a pass.
+Record touched Lambda packages with `$SF state $S set --field packages=...` from the implementer report. Run `$SF checks $S run` to execute lint, type-check, tests (with coverage), and applicable `terraform fmt -check` without an agent; it records results and a before/after fingerprint. Show the compact results table and handle failures as above. Do not go on to step 10 until every check passes, unless the user explicitly accepts a failure as an open item and records it as `accepted`. If no Lambda packages were touched, explicitly assess and run applicable non-package checks rather than treating an empty package list as a pass.
 
 ### 10. Review loop (local, default 2 rounds)
 For round `r` in `1..review-rounds` (`lite`: max 2):
 1. Round 1: launch `code-review` with `code-review 3 <touched packages> base=origin/<release> REPO=<REPO> voice=ultracave tools=rtk` (local, no-branch mode; it reviews the working tree diff against the release branch). Round 2 and later: continue the **same** `code-review` session (`sessionID`) and ask it to re-review **only the files changed by the last fixes** (list them) and to confirm the previous findings are fixed. Do not review unchanged files again.
 2. Collect bugs and errors (all High and Medium, and any Low marked bug/error/security).
 3. None: record `round r clean` and **end the loop** (the first clean round is enough).
-4. Findings: continue the same `story-implementer` session (`sessionID`) with `mode=fix` and the findings, then run `$SF checks $S run --package <p>` for each affected package. Launch `lambda-check` only if a check fails and needs a fix; rerun the scripted checks afterward. Nothing is committed or pushed.
+4. Findings: continue the same `story-implementer` session (`sessionID`) with `mode=fix` and the findings, then run `$SF checks $S run --package <p>` for each affected package. Handle check failures using the rules above and rerun the scripted checks after fixes. Nothing is committed or pushed.
 Record each round with `$SF state $S add-review --round r --findings H/M/L --fixed n --checks <result> --report <path>` (it renders the table `Round | Findings (H/M/L) | Fixed | Checks after fix | Report path`). After the last round, list remaining findings and ask whether to continue.
 
 ### 11. Final checks, push, and draft PR (gate)
-1. `$SF checks $S needed` lists packages whose fingerprint changed since their last passing check; run `$SF checks $S run --package <p>` for those. An empty needed list can reuse passing results only when packages were explicitly identified. Launch `lambda-check` only for failures needing fixes and rerun the scripted checks afterward. Any failure: stop, show it, and ask **Fix / Accept as open item / Stop**. Never push with a failing check the user has not accepted.
+1. `$SF checks $S needed` lists packages whose fingerprint changed since their last passing check; run `$SF checks $S run --package <p>` for those. An empty needed list can reuse passing results only when packages were explicitly identified. Handle failures using the rules above and rerun the scripted checks after fixes. Never push with a failing check the user has not accepted.
 2. Build the publish payload JSON (`commit.message` = `<KEY>: <summary>` plus a short body, `commit.files` = explicit paths from `git status --short`, never anything under `docs/<KEY>/`; `push.branch`; `pr.title` = `<KEY>: <story summary>`, `pr.base` = `release/v<N>`, `pr.body` following `REPO/.github/PULL_REQUEST_TEMPLATE.md`: description, type of change, checklist with the check results, review rounds, Jira link, subtask keys, plan path; `pr.draft` = true). Save it with `$SF payload $S save --kind publish`, run `$SF preflight $S --check git --check github --write` and `$SF dup-check $S --kind pr`. Show the commit message, files, base, PR title/body, payload hash, the final checks table, and the review-loop table. Ask **Push and create draft PR / Edit / Cancel**.
 3. On approval: `$SF approve $S --kind publish --sha256 <hash>`, then `$SF publish $S commit --token <t>`, then `$SF publish $S push --token <t>`, then `$SF op $S begin --kind publish --op pr --token <t>`; on `run` launch `story-git` with `action=pr REPO=<REPO> sf=<CLI path> payload=docs/<KEY>/payloads/publish.payload sha256=<approved hash> branch=<branch>` and record `$SF op $S done --kind publish --op pr --ref <PR URL>` (or `fail` with the verbatim error). An open PR found by `dup-check` is recorded with `op begin` + `op done --ref <url>` instead of creating another. Follow the failure cap of the write protocol.
 
@@ -305,7 +305,7 @@ Show the comment text: PR link, branch, subtasks created, check summary, review 
 
 ## Token budget
 - Batch independent subagent launches and tool calls into one turn.
-- Prompts to subagents: key, REPO, mode, file paths, `graph=`, and the user's answers only. Never paste file contents, reports, or earlier subagent output into a prompt.
+- Prompts to subagents: key, REPO, mode, file paths, `graph=`, and the user's answers only. For check repairs include only the failed check names and relevant CLI error excerpts. Never paste full file contents, reports, or earlier subagent output into a prompt.
 - Reuse subagent sessions (`sessionID`) for follow-ups: planner steps 1-2, `story-planner` Q&A, `story-implementer` fixes, `code-review` rounds.
 - Show the user tables and decisions only; no tool logs.
 

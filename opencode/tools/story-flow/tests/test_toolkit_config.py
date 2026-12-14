@@ -13,6 +13,14 @@ class ToolkitConfigTests(unittest.TestCase):
         text = (ROOT / "opencode" / "agents" / "lambda-check.md").read_text()
         self.assertIn("model: github-copilot/claude-sonnet-5.5#low", text)
 
+    def test_story_checks_use_cli_and_implementer(self) -> None:
+        text = (ROOT / "opencode" / "agents" / "story-flow.md").read_text()
+        self.assertIn("$SF checks $S run", text)
+        self.assertIn("never launch `lambda-check` in Story Flow", text)
+        self.assertIn("`story-implementer` session (`sessionID`) in `mode=fix`", text)
+        self.assertNotIn("resource: lambda-check", text)
+        self.assertIn("`$SF checks $S needed`", text)
+
     def test_story_git_blocks_force_push_flags(self) -> None:
         text = (ROOT / "opencode" / "agents" / "story-git.md").read_text()
         self.assertIn("resource: \"git push -f *\"", text)

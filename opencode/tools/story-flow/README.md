@@ -76,12 +76,17 @@ $SF report $S --kind handoff|final [--write]
 `checks run` runs each selected package's Taskfile `lint`, `type-check` and
 `test`, followed by `terraform fmt -check` when the package Terraform directory
 exists. It returns compact JSON with failing output (last 4,000 characters),
-and captures a test summary when available. It makes no source fixes; invoke
-`lambda-check` only for failures that need fixes and run the checks again.
-Taskfiles may install development dependencies and write coverage artifacts.
-Checks run sequentially and can take up to 20 minutes each. Missing packages or
-Taskfiles fail rather than being treated as passing; non-Lambda changes require
-separate appropriate checks.
+and captures a test summary when available. It makes no source fixes. For
+fixable lint, type-check, or test failures, send the relevant diagnostics to
+`story-implementer` in `mode=fix`, then rerun the affected package's checks.
+Limit repairs to three attempts per check. Missing prerequisites and timeouts
+require a user decision, not a source fix; Terraform formatting is
+verification-only. A command that cannot start fails its check and skips later
+checks for that package. Taskfiles may install development dependencies and
+write coverage artifacts. Checks run sequentially and can take up to 20 minutes
+each. Missing packages or Taskfiles fail rather than being treated as passing;
+non-Lambda changes require separate appropriate checks. The standalone `/check`
+workflow is unchanged.
 
 A pass is cached only if the fingerprint is unchanged from before to after the
 checks. It includes the package, all `common_*` and `service_*` packages, the

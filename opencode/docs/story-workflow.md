@@ -52,7 +52,7 @@ flowchart TD
         S9["9 · Checks: lint · type-check · tests · terraform fmt<br/><small>story_flow.py · no AI</small>"]
         S10["10 · Local review round r of 2 (default)<br/><small>code-review · gpt-6.2-sol</small>"]
         F10{{"Bugs / errors?"}}:::ask
-        FX["Fix → re-run lint + tests<br/><small>story-implementer · claude-sonnet-5.5<br/>Opus escalation only after two failures<br/>lambda-check · claude-sonnet-5.5</small>"]
+        FX["Fix → re-run lint + tests<br/><small>story-implementer · claude-sonnet-5.5<br/>Opus escalation only after two failures<br/>story_flow.py checks · no AI</small>"]
         S9 --> S10 --> F10
         F10 -->|yes| FX --> S10
     end
@@ -106,7 +106,7 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | 6 | Prepare | Confirm and save the plan | `story-flow` | `mai-code-2` | `docs/plans/<KEY>-plan.md` | ⛔ Confirm |
 | 7 | Build | Implement the plan with tests | `story-implementer` | `claude-sonnet-5.5` | Code and tests | — |
 | 8 | Build | Optional deep review, only with `deep-review` (skipped by default; round 1 of step 10 is the full review) | `code-review` | `gpt-6.2-sol` | `docs/reports/*.html` | Pick fixes |
-| 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | CLI; `lambda-check` for fixes | None / `claude-sonnet-5.5` | Checks table | Must pass or accepted |
+| 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | CLI; `story-implementer` for fixable failures | None / `claude-sonnet-5.5` | Checks table | Must pass or accepted |
 | 10 | Harden | Local review loop: review, fix, **rerun checks** (2 rounds default) | `code-review` + `story-implementer` + CLI | `gpt-6.2-sol` / `claude-sonnet-5.5` | Round table | — |
 | 11 | Ship | **Final checks**, then commit, push, and open a draft PR to `release/vN` | CLI + `story-git` | None / `mai-code-2-flash` | PR URL | ⛔ Push + PR |
 | 12 | Close | Comment the PR link on the story | `story-jira` | `claude-haiku-5.5` | Jira comment | ⛔ Post |
@@ -117,9 +117,9 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | Step | What runs | Agent |
 |---|---|---|
 | 7 | `task ... format` for each touched package (formatting only) | `story-implementer` |
-| 9 | Lint, type check, tests with coverage, and applicable `terraform fmt -check` | CLI; `lambda-check` only for fixes |
-| 10 | The same checks for every package changed by a review fix | CLI; `lambda-check` only for fixes |
-| 11 | Recheck packages without a fresh pass before publishing | CLI; `lambda-check` only for fixes |
+| 9 | Lint, type check, tests with coverage, and applicable `terraform fmt -check` | CLI; `story-implementer` only for fixable failures |
+| 10 | The same checks for every package changed by a review fix | CLI; `story-implementer` only for fixable failures |
+| 11 | Recheck packages without a fresh pass before publishing | CLI; `story-implementer` only for fixable failures |
 
 Nothing reaches GitHub until step 11, after the review loop and the final checks pass.
 
@@ -128,7 +128,7 @@ Nothing reaches GitHub until step 11, after the review loop and the final checks
 | Measure | Effect |
 |---|---|
 | Start `/story` in a new session; the workflow offers a new session after steps 6 and 10 | Every model call re-sends the whole session, so a short session is cheaper |
-| Right-sized models with reasoning effort (`#low` for Jira, git, checks) | Reasoning tokens are billed as output |
+| Right-sized models with reasoning effort (`#low` for Jira and git) | Reasoning tokens are billed as output; scripted checks do not invoke a model |
 | `oceanview-repo-rules` skill (about 3k tokens) instead of all instruction files (about 25k tokens) | Smaller context in every planner, implementer, and reviewer call |
 | Steps 1-2, step-5 questions, fixes, and review rounds reuse their subagent session | Jira, code, and rules are read once |
 | Review rounds 2+ check only the files the fixes changed; the loop ends at the first clean round | Fewer and smaller review calls |
@@ -175,7 +175,7 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 6. **Confirm and save.** You review the goal, success criteria, out-of-scope items, risks, and steps, then choose **Confirm**, **Edit**, or **Cancel**. The approved plan is saved with checkboxes.
 7. **Implement.** The implementer works step by step, using the repository workflows and instructions. It adds tests and formats each touched package. It never commits or pushes.
 8. **Optional deep review.** Skipped by default, because round 1 of the review loop (step 10) is already a full level-3 review. Add `deep-review` to run it before the checks; you then pick which findings are fixed.
-9. **Checks.** The CLI runs lint, type check, tests (with coverage), and applicable `terraform fmt -check` for each touched package, sequentially and without an AI call. On failures, `lambda-check` can apply minimal fixes, followed by another scripted run. The workflow does not continue until all checks pass, unless you accept a failure as an open item.
+9. **Checks.** The CLI runs lint, type check, tests (with coverage), and applicable `terraform fmt -check` for each touched package, sequentially and without an AI call. Fixable Python check failures go to `story-implementer` with the relevant diagnostics, followed by another scripted run (at most three repairs per check). Missing prerequisites and timeouts require a user decision; Terraform formatting remains verification-only. The workflow does not continue until all checks pass, unless you accept a failure as an open item.
 10. **Review loop (up to 2 rounds by default, local).** Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the affected packages. Concrete file/line findings are fixed by Sonnet; Opus is used only after repeated failure on the same finding. Nothing is committed or pushed. The loop ends at the first clean round.
 11. **Final checks, push, and draft PR.** Lint, type check, tests, and `terraform fmt -check` run one last time for every package that changed since its last passing check. Only when they pass do you see the commit message, files, checks table, review table, and payload hash for approval. The CLI then commits and pushes (never force), and `story-git` creates the draft PR from the same hashed payload with the repository's PR template.
 12. **Jira comment.** You approve the comment text before it is posted. It contains the PR link, branch, subtasks, check and review summary, and open items.
@@ -208,7 +208,7 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 | Init, validate, and update `workflow-state.json` (atomic, locked); render `workflow-state.md` | Approval gates and questions to you (`story-flow`) |
 | Pick the resume step (`next`) | Code changes and fixes (`story-implementer`) |
 | Branch name (`branch-name`) | Reviews (`code-review`) |
-| Package checks, fingerprints, which checks must rerun, cache freshness | Small fixes when checks fail (`lambda-check`) |
+| Package checks, fingerprints, which checks must rerun, cache freshness | Minimal fixes for actionable check failures (`story-implementer`) |
 | Save exact payloads with SHA-256, verify hashes, issue approval tokens | Jira subtasks and comments via Atlassian MCP (`story-jira`) |
 | Read-only preflight for git, Jira (`acli`), GitHub | Draft PR via GitHub MCP (`story-git action=pr`) |
 | Duplicate checks, operation ledger, commit and push | |
@@ -247,7 +247,7 @@ Write protocol for every Jira or GitHub write: write preflight -> duplicate chec
 | `.opencode/agents/story-planner.md` | Step 5 |
 | `.opencode/agents/story-implementer.md` | Step 7 and the fixes in steps 8 and 11 |
 | `.opencode/agents/code-review.md` | Steps 8 and 11 |
-| `.opencode/agents/lambda-check.md` | Step 10 |
+| `.opencode/agents/lambda-check.md` | Standalone `/check` workflow |
 | `.opencode/skills/ultracave/SKILL.md` | Token-saving chat voice |
 | `.opencode/skills/rtk/SKILL.md` | Token-saving shell output via RTK (`rtk git diff`, `rtk task ... test`) |
 | `.opencode/skills/graphify/SKILL.md` | Read-only code graph lookups (`graphify def/callers/affected/tests --graph <path>`) |

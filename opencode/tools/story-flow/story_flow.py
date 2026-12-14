@@ -477,8 +477,20 @@ def run_package_checks(repo: Path, package: str) -> dict[str, Any]:
     if terraform_dir.is_dir():
         commands.append(("terraform-fmt", ["terraform", "fmt", "-check", str(terraform_dir)]))
     checks = []
+    command_unavailable = False
     for name, command in commands:
-        result = run(command, cwd=repo, timeout=CHECK_TIMEOUT_SECONDS)
+        if command_unavailable:
+            checks.append({"check": name, "result": "skipped", "exit_code": None,
+                           "output": "Previous command could not start"})
+            continue
+        try:
+            result = run(command, cwd=repo, timeout=CHECK_TIMEOUT_SECONDS)
+        except OSError as exc:
+            result = subprocess.CompletedProcess(command, 126, "", f"{command[0]}: command could not start: {exc}")
+            command_unavailable = True
+        else:
+            command_unavailable = (result.returncode == 127 and
+                                   result.stderr == f"{command[0]}: command not found")
         output = (result.stdout + "\n" + result.stderr).strip()
         summary = "\n".join(line for line in output.splitlines()
                             if name == "test" and (" passed" in line or line.strip().startswith("TOTAL")))
