@@ -46,9 +46,23 @@
   <p>You also need repository, Jira, branch, and draft-PR permissions plus GitHub and Atlassian credentials.</p>
 
   <h2>Authentication and installation</h2>
+  <p><b>Where to run setup commands:</b> run them in a local terminal, not in the OpenCode chat prompt. Change to the repository root first:</p>
+  <pre><code>cd /absolute/path/to/oceanview_amazonconnect
+cd ~/projects/oceanview_amazonconnect   # example
+git rev-parse --show-toplevel</code></pre>
+  <p>The printed root must end in <code>oceanview_amazonconnect</code>. Do not run the installer from <code>oceanview-skills</code> unless maintaining the toolkit itself.</p>
   <p>Open OpenCode in <code>oceanview_amazonconnect</code>, run <code>/mcps</code>, and sign in to <code>atlassian</code> and <code>github</code>. Set <code>GITHUB_PERSONAL_ACCESS_TOKEN</code> in your shell.</p>
   <pre><code>curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh | bash
 curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh | bash -s -- --check</code></pre>
+  <p>Typical sequence:</p>
+  <pre><code>cd ~/projects/oceanview_amazonconnect
+git status --short
+curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh | bash
+export GITHUB_PERSONAL_ACCESS_TOKEN="your-token"
+opencode</code></pre>
+  <p>After <code>opencode</code> starts, run slash commands in the OpenCode chat prompt:</p>
+  <pre><code>/mcps
+/story OCEAN-1234</code></pre>
 
   <h2>Start a story</h2>
   <pre><code>cd /path/to/oceanview_amazonconnect

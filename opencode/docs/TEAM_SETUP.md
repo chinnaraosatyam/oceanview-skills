@@ -22,7 +22,7 @@ This guide sets up the Story Flow workflow (`/story OCEAN-1234`) and its agents,
 | Jira access | Access to `otto-eg.atlassian.net`; authenticate the `atlassian` MCP after installation (section 4). |
 | GitHub access and fine-grained PAT | Repository access plus the permissions in section 4 are needed for GitHub MCP and draft PRs. Never commit the token. |
 
-Models used by the configured workflow: `claude-opus-5.5` (planning and coding), `claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2` (analysis, reviews, checks, orchestration), `claude-haiku-5.5`, `mai-code-2-flash`, and `gpt-6-luna` (mechanical steps). If a model is unavailable, the workflow asks for an alternative. Optional: [RTK](https://github.com/rtk-ai/rtk) compresses command output; the workflow falls back to plain commands when it is missing.
+Models used by the configured workflow: `claude-sonnet-5.5` (planning, coding, and routine fixes), `claude-opus-5.5` (exceptional fix escalation), `gpt-6.2-sol`, `mai-code-2` (reviews and orchestration), `claude-haiku-5.5`, `mai-code-2-flash`, and `gpt-6-luna` (mechanical steps). If a model is unavailable, the workflow asks for an alternative. Optional: [RTK](https://github.com/rtk-ai/rtk) compresses command output; the workflow falls back to plain commands when it is missing.
 
 [Graphify](https://github.com/Graphify-Labs/graphify) is optional. Its local code-only graph helps agents locate code and dependencies; it does not replace source review. The installer can install the official `graphifyy[terraform]` package with `uv` or `pipx`. If unavailable or a graph build fails, Story Flow falls back to normal search.
 

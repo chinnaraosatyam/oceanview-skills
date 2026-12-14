@@ -2,7 +2,7 @@
 description: "Implementer for the story-flow workflow. Implements an approved plan (docs/plans/<KEY>-plan.md) in oceanview_amazonconnect on the current feature branch, or fixes given review/check findings (mode=fix). Never commits or pushes."
 mode: subagent
 hidden: true
-model: github-copilot/claude-opus-5.5
+model: github-copilot/claude-sonnet-5.5
 steps: 100
 permissions:
   - action: question
@@ -37,7 +37,7 @@ permissions:
     effect: deny
   - action: shell
     resource: "git *"
-    effect: deny
+    effect: allow
   - action: shell
     resource: "rtk git *"
     effect: deny

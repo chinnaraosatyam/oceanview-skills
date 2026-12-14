@@ -74,7 +74,6 @@
   <h1>Story Flow — 13-Step Jira Story Workflow</h1>
   <p>This workflow takes one Jira story in <code style="background:rgba(255,255,255,.15);color:#fff">oceanview_amazonconnect</code> from gap analysis to a reviewed draft pull request and a Jira comment. A primary orchestrator agent (<b>story-flow</b>) delegates each step to a specialised subagent, and each step runs on its own model. All Jira access goes through the Atlassian MCP server and all GitHub access goes through the GitHub MCP server.</p>
   <div class="cmd">/story OCEAN-1234 &nbsp;[REPO=&lt;path&gt;] [from=&lt;n&gt;] [only=&lt;n&gt;] [release=vN] [review-rounds=2]</div>
-  <div class="cmd">/story-plan OCEAN-1234 &nbsp;  /story-build OCEAN-1234 &nbsp;  /story-ship OCEAN-1234</div>
   <p><a style="color:#fff;text-decoration:underline" href="DEVELOPER_WORKFLOW.html">New developer: prerequisites and step-by-step onboarding</a></p>
 </header>
 
@@ -175,7 +174,7 @@
         <span class="phase-label">Prepare</span>
         <h4>Plan the implementation — ask, never assume <span class="gate">Questions</span></h4>
         <p>The planner drafts the implementation plan. It reads the matching <code>.github/instructions</code> files, finds an existing pattern for each step, and maps steps to subtasks. Anything that is not confirmed becomes a question: names, contracts, environment values, IAM, logging, and rollout. The question loop repeats until no questions remain open.</p>
-        <div class="meta"><span class="tag agent">story-planner</span><span class="tag model">claude-opus-5.5</span><span class="tag out">draft plan + question list</span></div>
+        <div class="meta"><span class="tag agent">story-planner</span><span class="tag model">claude-sonnet-5.5</span><span class="tag out">draft plan + question list</span></div>
       </div>
     </div>
 
@@ -195,7 +194,7 @@
         <span class="phase-label">Build</span>
         <h4>Implement the plan</h4>
         <p>The implementer works through the approved plan step by step. It follows the repository workflows (scaffolder, update-lambda, create-service) and every matching instruction file. It adds tests and formats each touched package, and ticks each step in the plan file when done. It never commits, pushes, or runs <code>terraform apply</code>.</p>
-        <div class="meta"><span class="tag agent">story-implementer</span><span class="tag model">claude-opus-5.5</span><span class="tag out">code + tests</span></div>
+        <div class="meta"><span class="tag agent">story-implementer</span><span class="tag model">claude-sonnet-5.5</span><span class="tag out">code + tests</span></div>
       </div>
     </div>
 
@@ -230,7 +229,7 @@
           <span class="box">Fix</span><span class="arr">➜</span>
           <span class="box">Lint + tests</span><span class="arr">↻ ×4</span>
         </div>
-        <div class="meta"><span class="tag agent">code-review</span><span class="tag model">gpt-6.2-sol</span><span class="tag agent">story-implementer · fix</span><span class="tag model">claude-opus-5.5</span><span class="tag agent">story_flow.py · recheck</span><span class="tag model">no AI</span></div>
+        <div class="meta"><span class="tag agent">code-review</span><span class="tag model">gpt-6.2-sol</span><span class="tag agent">story-implementer · fix</span><span class="tag model">claude-sonnet-5.5 (Opus escalation)</span><span class="tag agent">story_flow.py · recheck</span><span class="tag model">no AI</span></div>
       </div>
     </div>
 
@@ -276,12 +275,12 @@
     <tr><td>2</td><td>Plan subtasks</td><td><code>subtask-planner</code></td><td><code>claude-sonnet-5.5</code></td><td>docs</td><td>—</td></tr>
     <tr><td>3</td><td>Create subtasks</td><td><code>story-jira</code></td><td><code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
     <tr><td>4</td><td>Feature branch (auto name)</td><td><code>story-git</code></td><td><code>mai-code-2-flash</code></td><td>local git</td><td>—</td></tr>
-    <tr><td>5</td><td>Plan from the reused gap/subtask context</td><td><code>subtask-planner</code> or <code>story-planner</code></td><td><code>claude-sonnet-5.5</code> / <code>claude-opus-5.5</code></td><td>—</td><td>Questions</td></tr>
+    <tr><td>5</td><td>Plan from the reused gap/subtask context</td><td><code>subtask-planner</code> or <code>story-planner</code></td><td><code>claude-sonnet-5.5</code></td><td>—</td><td>Questions</td></tr>
     <tr><td>6</td><td>Confirm &amp; save plan</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>⛔ Yes</td></tr>
-    <tr><td>7</td><td>Implement</td><td><code>story-implementer</code></td><td><code>claude-opus-5.5</code></td><td>code</td><td>—</td></tr>
+    <tr><td>7</td><td>Implement</td><td><code>story-implementer</code></td><td><code>claude-sonnet-5.5</code></td><td>code</td><td>—</td></tr>
     <tr><td>8</td><td>Deep review (optional, <code>deep-review</code>)</td><td><code>code-review</code></td><td><code>gpt-6.2-sol</code></td><td>report</td><td>Pick fixes</td></tr>
     <tr><td>9</td><td>Lint, type check, tests, applicable Terraform fmt</td><td><code>story_flow.py</code>; <code>lambda-check</code> for fixes</td><td>no AI / <code>claude-sonnet-5.5</code></td><td>check state; code if fixed</td><td>Must pass or be accepted</td></tr>
-    <tr><td>10</td><td>Local review loop ×4 (+ checks)</td><td><code>code-review</code> + <code>story-implementer</code> + CLI</td><td><code>gpt-6.2-sol</code> / <code>claude-opus-5.5</code> / no AI</td><td>code</td><td>—</td></tr>
+    <tr><td>10</td><td>Local review loop ×4 (+ checks)</td><td><code>code-review</code> + <code>story-implementer</code> + CLI</td><td><code>gpt-6.2-sol</code> / <code>claude-sonnet-5.5</code> (Opus escalation) / no AI</td><td>code</td><td>—</td></tr>
     <tr><td>11</td><td>Final checks + commit/push (CLI) + draft PR</td><td><code>story_flow.py</code> + <code>story-git</code></td><td>no AI / <code>mai-code-2-flash</code></td><td>GitHub</td><td>⛔ Yes</td></tr>
     <tr><td>12</td><td>Jira comment</td><td><code>story-jira</code></td><td><code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
     <tr><td>13</td><td>Wrap-up report</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>—</td></tr>

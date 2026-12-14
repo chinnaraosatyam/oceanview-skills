@@ -31,7 +31,7 @@ flowchart TD
     subgraph PREPARE[" 2 · Prepare "]
         G4["Auto name: feature/OCEAN-xxxx-small-description"]
         S4["4 · Create branch<br/>from latest origin/release/vN<br/><small>story-git · mai-code-2-flash</small>"]
-        S5["5 · Plan the story<br/><small>story-planner · claude-opus-5.5</small>"]
+        S5["5 · Plan the story<br/><small>story-planner · claude-sonnet-5.5</small>"]
         Q5{{"Open questions?"}}:::ask
         G6{{"⛔ Confirm plan"}}:::gate
         S6["6 · Save docs/plans/KEY-plan.md<br/><small>story-flow · mai-code-2</small>"]
@@ -43,7 +43,7 @@ flowchart TD
     end
 
     subgraph BUILD[" 3 · Build "]
-        S7["7 · Implement<br/><small>story-implementer · claude-opus-5.5</small>"]
+        S7["7 · Implement<br/><small>story-implementer · claude-sonnet-5.5</small>"]
         S8["8 · Optional deep review (deep-review flag)<br/><small>code-review L3 · gpt-6.2-sol</small>"]
         S7 --> S8
     end
@@ -102,9 +102,9 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | 2 | Discover | Plan the subtask split (`[A]`→`[B]`→`[C]`, C4 diagram) | `subtask-planner` | `claude-sonnet-5.5` | `docs/<KEY>/plan.md`, `subtasks/*.md` | — |
 | 3 | Discover | Create subtasks and Blocks links in Jira | `story-jira` | `claude-haiku-5.5` | Subtask keys | ⛔ Create in Jira |
 | 4 | Prepare | Create `feature/<KEY>-small-description` (named automatically) from the latest `origin/release/vN` | `story-git` | `mai-code-2-flash` | Feature branch | — |
-| 5 | Prepare | Plan the story from the existing gap/subtask context; ask every open question once | Reused `subtask-planner`, or `story-planner` if unavailable | `claude-sonnet-5.5` / `claude-opus-5.5` | Draft plan and questions | Questions |
+| 5 | Prepare | Plan the story from the existing gap/subtask context; ask every open question once | Reused `subtask-planner`, or `story-planner` if unavailable | `claude-sonnet-5.5` | Draft plan and questions | Questions |
 | 6 | Prepare | Confirm and save the plan | `story-flow` | `mai-code-2` | `docs/plans/<KEY>-plan.md` | ⛔ Confirm |
-| 7 | Build | Implement the plan with tests | `story-implementer` | `claude-opus-5.5` | Code and tests | — |
+| 7 | Build | Implement the plan with tests | `story-implementer` | `claude-sonnet-5.5` | Code and tests | — |
 | 8 | Build | Optional deep review, only with `deep-review` (skipped by default; round 1 of step 10 is the full review) | `code-review` | `gpt-6.2-sol` | `docs/reports/*.html` | Pick fixes |
 | 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | CLI; `lambda-check` for fixes | None / `claude-sonnet-5.5` | Checks table | Must pass or accepted |
 | 10 | Harden | Local review loop: review, fix, **rerun checks** (2 rounds default) | `code-review` + `story-implementer` + CLI | `gpt-6.2-sol` / `claude-sonnet-5.5` | Round table | — |
@@ -157,8 +157,8 @@ graphify extract <REPO> --code-only --out <absolute-git-dir>/graphify
 
 ## Model sizing
 
-- **Large** (`claude-opus-5.5`): implementation and exceptional fix escalation after Sonnet repeatedly fails.
-- **Medium** (`claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2`): gap analysis and subtask plan, code reviews, checks, and the orchestrator.
+- **Large** (`claude-opus-5.5`): exceptional fix escalation after Sonnet fails twice on the same finding.
+- **Medium** (`claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2`): planning, implementation, routine fixes, code reviews, checks, and the orchestrator.
 - **Small** (`claude-haiku-5.5`, `mai-code-2-flash`, `gpt-6-luna`): Jira writes, git, the PR, and `explore` searches.
 
 Steps 1 and 2 run in the same planner session, so the story, linked issues, and code are read only once.

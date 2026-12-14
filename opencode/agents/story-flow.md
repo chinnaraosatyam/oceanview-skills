@@ -210,8 +210,8 @@ Use the `atlassian` MCP server; `acli` only through the approved fallback in the
 ## Model per step
 Launch each subagent with the `subagent` tool and set its `model` parameter exactly as below. The user explicitly requested a model per step, sized to the work:
 
-- **Large** (`claude-opus-5.5`): writing code, fixing code, and the implementation plan that the code is built from.
-- **Medium** (`claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2`): gap analysis and subtask plan, code reviews, checks with small fixes, and orchestration.
+- **Large** (`claude-opus-5.5`): exceptional fix escalation after Sonnet fails twice on the same finding.
+- **Medium** (`claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2`): planning, implementation, routine fixes, code reviews, checks, and orchestration.
 - **Small** (`claude-haiku-5.5`, `mai-code-2-flash`, `gpt-6-luna`): mechanical steps that write an already approved payload (Jira create/comment, git branch/commit/push, PR) and `explore` searches.
 
 Cost rules: do not use `gpt-6.2-astra` (twice the price of `claude-opus-5.5`) unless the user asks for it. `#low`/`#medium`/`#high` is the reasoning effort; reasoning tokens are billed as output, so keep mechanical steps on `#low`.
@@ -224,9 +224,9 @@ Reviews use a different model family (GPT) than the implementer (Claude), so fin
 | 2 | Subtask plan (same session as step 1) | `subtask-planner` (`mode=plan`) | Medium | `github-copilot/claude-sonnet-5.5` |
 | 3 | Create subtasks | `story-jira` (`action=create-subtasks`) | Small | `github-copilot/claude-haiku-5.5#low` |
 | 4 | Feature branch | `story-git` (`action=branch`) | Small | `github-copilot/mai-code-2-flash#low` |
-| 5 | Implementation plan + questions | `story-planner` | Large | `github-copilot/claude-opus-5.5` |
+| 5 | Implementation plan + questions | `story-planner` | Medium | `github-copilot/claude-sonnet-5.5` |
 | 6 | Confirm + save plan | you (orchestrator) | Medium | `github-copilot/mai-code-2` (session model) |
-| 7 | Implement | `story-implementer` | Large | `github-copilot/claude-opus-5.5` |
+| 7 | Implement | `story-implementer` | Medium | `github-copilot/claude-sonnet-5.5` |
 | 8 | Deep review (only with `deep-review`; skipped by default) | `code-review` (level 3, local) | Medium | `github-copilot/gpt-6.2-sol#high` |
 | 8 fix | Fix chosen findings (only with `deep-review`) | `story-implementer` (`mode=fix`) | Medium | `github-copilot/claude-sonnet-5.5#medium` |
 | 9 | Checks: lint, type-check, tests, Terraform fmt | `$SF checks run`; `lambda-check` only for fixes | None / Medium | `github-copilot/claude-sonnet-5.5#low` for fixes |
@@ -241,7 +241,7 @@ Reviews use a different model family (GPT) than the implementer (Claude), so fin
 | any | Codebase search | `explore` | Small | `github-copilot/mai-code-2-flash#low` |
 
 Use subagents wisely:
-- Do not launch a Large model for mechanical work, and never do code changes with a Small or Medium model.
+- Use Sonnet for implementation and routine fixes; do not use Small models for code changes or Large models for mechanical work. Use Opus for fix escalation only as specified in the table.
 - Run independent launches in parallel (for example `lambda-check` for several packages in steps 9-11).
 - Reuse a subagent session (`sessionID`) for follow-ups (step 5 answers, repeated fixes) instead of starting a fresh one, so the context is not rebuilt.
 - Pass file paths (`gaps.md`, `plan.md`, plan file, report path) instead of pasting their content into prompts.

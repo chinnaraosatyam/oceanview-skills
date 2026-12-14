@@ -93,6 +93,31 @@ curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/ma
 
 Do not overwrite existing local OpenCode configuration without review. Existing MCP configuration must explicitly include `atlassian` and `github`.
 
+Run the setup check from the repository terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh | bash -s -- --check
+```
+
+### Typical setup sequence
+
+```bash
+cd ~/projects/oceanview_amazonconnect
+git status --short
+curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh | bash
+export GITHUB_PERSONAL_ACCESS_TOKEN="your-token"
+opencode
+```
+
+After `opencode` starts, use the OpenCode prompt for MCP and Story Flow commands:
+
+```text
+/mcps
+/story OCEAN-1234
+```
+
+Do not paste `/mcps` or `/story OCEAN-1234` into bash. Bash runs the installer and OpenCode process; slash commands run inside the OpenCode chat prompt.
+
 ## Start a Story
 
 Open OpenCode from the repository root:
