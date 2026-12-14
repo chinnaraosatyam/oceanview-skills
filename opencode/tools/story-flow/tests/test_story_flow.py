@@ -38,6 +38,15 @@ def sh(cwd: Path, *cmd: str) -> str:
 
 
 class ParseTests(unittest.TestCase):
+    def test_split_helpers_remain_available_via_entrypoint(self) -> None:
+        from story_flow_functions.branch_name import branch_name
+        from story_flow_functions.normalize_key import normalize_key
+        from story_flow_functions.render_jira_comment import render_jira_comment
+
+        self.assertIs(sf.branch_name, branch_name)
+        self.assertIs(sf.normalize_key, normalize_key)
+        self.assertIs(sf.render_jira_comment, render_jira_comment)
+
     def test_parse_normalises_key_and_flags(self) -> None:
         r = sf.parse_command("/story OCEAN -1234 lite from=5 release=7 review-rounds=4")
         self.assertEqual(r["key"], KEY)
@@ -824,6 +833,16 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue((self.repo / ".git/graphify/graphify-out/graph.json").is_file())
         self.assertIn("--code-only", self.log.read_text())
         self.assertIn("Code graph ready", result.stdout)
+
+    def test_installed_helper_imports_split_functions(self) -> None:
+        result = self.install(self.tmp, "--repo", str(self.repo), "--no-graphify")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        helper = self.repo / ".opencode/tools/story-flow/story_flow.py"
+        self.assertTrue((helper.parent / "story_flow_functions/normalize_key.py").is_file())
+        call = subprocess.run([sys.executable, str(helper), "parse", "/story", KEY],
+                              cwd=self.tmp, capture_output=True, text=True, check=False)
+        self.assertEqual(call.returncode, 0, call.stderr)
+        self.assertEqual(json.loads(call.stdout)["key"], KEY)
 
     def test_repo_install_supports_git_worktree(self) -> None:
         sh(self.repo, "git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
