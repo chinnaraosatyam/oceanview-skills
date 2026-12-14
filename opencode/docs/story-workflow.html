@@ -72,7 +72,7 @@
 
 <header>
   <h1>Story Flow — 13-Step Jira Story Workflow</h1>
-  <p>This workflow takes one Jira story in <code style="background:rgba(255,255,255,.15);color:#fff">oceanview_amazonconnect</code> from gap analysis to a reviewed draft pull request and a Jira comment. The <b>story-flow</b> orchestrator combines deterministic helper commands with specialised agents. Jira writes normally use Atlassian MCP; draft PR creation uses GitHub MCP. The helper also uses Git, read-only GitHub REST checks, and optional <code>acli</code> checks or a separately approved comment fallback.</p>
+  <p>This workflow takes one Jira story in <code style="background:rgba(255,255,255,.15);color:#fff">oceanview_amazonconnect</code> from gap analysis to a reviewed draft pull request and a Jira comment. The <b>story-flow</b> orchestrator combines deterministic helper commands with specialised agents. Jira subtasks use Atlassian MCP, approved Jira comments use <code>acli</code>, and draft PR creation uses GitHub MCP. The helper also uses Git and read-only GitHub REST checks.</p>
   <div class="cmd">/story OCEAN-1234 &nbsp;[REPO=&lt;path&gt;] [from=&lt;n&gt;] [only=&lt;n&gt;] [release=vN] [review-rounds=2]</div>
   <p><a style="color:#fff;text-decoration:underline" href="DEVELOPER_WORKFLOW.html">New developer: prerequisites and step-by-step onboarding</a></p>
 </header>
@@ -248,8 +248,8 @@
       <div class="card">
         <span class="phase-label">Close</span>
         <h4>Comment on the original story <span class="gate">⛔ Gate</span></h4>
-        <p><code>story_flow.py jira-comment-draft</code> renders and saves the comment from recorded state: PR link, branch, subtask reference, checks, reviews, and open items. You approve the exact text and hash before it is posted through the Atlassian MCP server. Missing details are marked as not recorded.</p>
-        <div class="meta"><span class="tag agent">story-jira · comment</span><span class="tag model">claude-haiku-5.5</span><span class="tag out">Jira comment</span></div>
+        <p><code>story_flow.py jira-comment-draft</code> renders and saves the comment from recorded state: PR link, branch, subtask reference, checks, reviews, and open items. You approve the exact text and hash before <code>jira-comment-post</code> checks existing comments and posts through <code>acli</code>. Missing details are marked as not recorded; an uncertain lookup or write requires human inspection.</p>
+        <div class="meta"><span class="tag agent">story_flow.py + acli · comment</span><span class="tag model">no AI writer</span><span class="tag out">Jira comment</span></div>
       </div>
     </div>
 
@@ -282,7 +282,7 @@
     <tr><td>9</td><td>Lint, type check, tests, applicable Terraform fmt</td><td><code>story_flow.py</code>; <code>story-implementer</code> for fixable failures</td><td>no AI / <code>claude-sonnet-5.5</code></td><td>check state; code if fixed</td><td>Must pass or be accepted</td></tr>
     <tr><td>10</td><td>Local review loop (2 rounds by default, plus checks)</td><td><code>code-review</code> + <code>story-implementer</code> + CLI</td><td><code>gpt-6.2-sol</code> / <code>claude-sonnet-5.5</code> (Opus escalation) / no AI</td><td>code</td><td>—</td></tr>
     <tr><td>11</td><td>Final checks + commit/push (CLI) + draft PR</td><td><code>story_flow.py</code> + <code>story-git</code></td><td>no AI / <code>mai-code-2-flash</code></td><td>GitHub</td><td>⛔ Yes</td></tr>
-    <tr><td>12</td><td>Jira comment</td><td><code>story_flow.py</code> draft + <code>story-jira</code> post</td><td>no AI / <code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
+    <tr><td>12</td><td>Jira comment</td><td><code>story_flow.py</code> + <code>acli</code></td><td>no AI writer</td><td>Jira</td><td>⛔ Yes</td></tr>
     <tr><td>13</td><td>Wrap-up report</td><td><code>story_flow.py finish</code> + orchestrator</td><td>no AI rendering</td><td>docs</td><td>—</td></tr>
   </table>
 
@@ -294,14 +294,14 @@
     <tr><td>Create <code>docs/&lt;KEY&gt;/</code> and its <code>.gitignore</code></td><td>Implementation plan and questions</td></tr>
     <tr><td>Init, validate, update state (atomic, locked); pick the resume step</td><td>Approval gates and questions to you</td></tr>
     <tr><td>Branch naming and creation, package checks and fingerprints, check and cache freshness</td><td>Code changes and fixes</td></tr>
-    <tr><td>Comment draft, exact payloads with SHA-256, hash-bound approval tokens</td><td>Reviews; fixes when checks fail</td></tr>
-    <tr><td>Read-only preflight (git, <code>acli</code>, GitHub REST GET), duplicate checks</td><td>Jira subtasks/comments via Atlassian MCP</td></tr>
+    <tr><td>Comment draft and approved <code>acli</code> post; exact payloads and approval tokens</td><td>Reviews; fixes when checks fail</td></tr>
+    <tr><td>Read-only preflight (git, <code>acli</code>, GitHub REST GET), duplicate checks</td><td>Jira subtasks via Atlassian MCP</td></tr>
     <tr><td>Commit and push, operation ledger, failure classes, two-identical-failure cap, execution log, handoff/final reports</td><td>Draft PR via GitHub MCP</td></tr>
   </table>
   <p><b>Check freshness:</b> A pass is reused only when the package fingerprint is unchanged before and after the checks. The fingerprint includes the package, all <code>common_*</code> and <code>service_*</code> packages, its Terraform directory, <code>ruff.toml</code>, and <code>pytest.toml</code>, including untracked files. Generated coverage and cache files are excluded; symlinks are rejected. Accepted failures are open items, not cached passes. Taskfiles can install development dependencies and write coverage artifacts.</p>
-  <p><b>Not implemented:</b> direct Jira REST subtask creation or comment posting, a <code>gh</code>-based <code>story_flow.py ship</code> command, and an automatically generated Graphify slice. <code>/story-ship</code> is an OpenCode phase command, not the proposed helper command. Existing MCP writers and approval gates remain in use.</p>
+  <p><b>Not implemented:</b> <code>acli</code> Jira context prefetch or subtask creation, a <code>gh</code>-based <code>story_flow.py ship</code> command, and an automatically generated Graphify slice. <code>/story-ship</code> is an OpenCode phase command, not the proposed helper command. Existing MCP writers and approval gates remain in use.</p>
   <p><b>Duplicate detection scope:</b> <code>branch</code> checks local and remote git; <code>pr</code> reads open PRs through the GitHub REST API; <code>jira-comment</code> checks the ledger and, when <code>acli</code> is available, the story's comments. <code>subtasks</code> checks the <b>local ledger only</b> and does not query Jira; <code>story-jira</code> separately skips summaries that already exist on the story.</p>
-  <p><b>Write protocol:</b> write preflight → duplicate check → save exact payload → you approve the shown hash → 30-minute token → ledger <code>begin</code>/<code>done</code>/<code>fail</code>. Subagents get <code>payload=&lt;path&gt;</code> and <code>sha256=&lt;hash&gt;</code> and verify the hash with the CLI before writing. Done operations are skipped on rerun, so a partial publish resumes safely. Two identical failures block the operation until you decide. The <code>acli</code> Jira comment is a fallback only after an MCP failure and a separate approval.</p>
+  <p><b>Write protocol:</b> write preflight → duplicate check → save exact payload → you approve the shown hash → 30-minute token → ledger <code>begin</code>/<code>done</code>/<code>fail</code>. Subagents get <code>payload=&lt;path&gt;</code> and <code>sha256=&lt;hash&gt;</code> and verify the hash with the CLI before writing. Done operations are skipped on rerun, so a partial publish resumes safely. Two identical failures block the operation until you decide. Approved comments use <code>acli</code>; an inconclusive duplicate check or uncertain write stops for human inspection.</p>
   <div class="grid2">
     <div class="panel">
       <h3>Run and resume</h3>
@@ -322,7 +322,7 @@
     <div class="panel">
       <h3>Safety rules</h3>
       <ul>
-        <li>Jira is written through the Atlassian MCP server. <code>acli</code> is used only for read-only checks and the separately approved comment fallback. Sign in via <code>/mcps</code>.</li>
+        <li>Jira subtasks use Atlassian MCP; approved comments use <code>acli</code>. Authenticate both before using the workflow.</li>
         <li>GitHub PRs go through the GitHub MCP server; commit and push run only through the CLI with an approval token. Never <code>gh</code>.</li>
         <li>Force-push, merge, rebase, <code>terraform apply</code>, and AWS calls are blocked.</li>
         <li>Existing Jira issues are never edited, transitioned, or deleted.</li>

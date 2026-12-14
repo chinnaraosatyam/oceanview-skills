@@ -833,24 +833,93 @@ def do_push(story: Story, state: dict[str, Any], token: str) -> dict[str, Any]:
     return {"op": "publish.push", "action": "done", "ref": head}
 
 
-def do_acli_comment(story: Story, state: dict[str, Any], token: str) -> dict[str, Any]:
+def plain_adf_comment(body: Any) -> str:
+    """Decode only plain-text ADF; unknown structures cannot prove uniqueness."""
+    if isinstance(body, str):
+        return body
+    if not isinstance(body, dict) or body.get("type") != "doc" or not isinstance(body.get("content"), list):
+        raise CliError("cannot safely compare an existing Jira comment", 4)
+    paragraphs = []
+    for paragraph in body["content"]:
+        if not isinstance(paragraph, dict) or paragraph.get("type") != "paragraph":
+            raise CliError("cannot safely compare rich Jira comments", 4)
+        content = paragraph.get("content", [])
+        if not isinstance(content, list):
+            raise CliError("cannot safely compare an existing Jira comment", 4)
+        parts = []
+        for node in content:
+            if not isinstance(node, dict):
+                raise CliError("cannot safely compare an existing Jira comment", 4)
+            if node.get("type") == "text" and isinstance(node.get("text"), str) and not node.get("marks"):
+                parts.append(node["text"])
+            elif node.get("type") == "hardBreak":
+                parts.append("\n")
+            else:
+                raise CliError("cannot safely compare rich Jira comments", 4)
+        paragraphs.append("".join(parts))
+    return "\n".join(paragraphs)
+
+
+def exact_jira_comment_exists(story: Story, body: str) -> bool:
+    result = run(["acli", "jira", "workitem", "comment", "list", "--key", story.key,
+                  "--paginate", "--json"], cwd=story.repo, timeout=120)
+    if result.returncode:
+        raise CliError("could not verify existing Jira comments; refusing to post", 4)
+    try:
+        data = json.loads(result.stdout)
+    except (ValueError, TypeError) as exc:
+        raise CliError("could not parse Jira comment list; refusing to post", 4) from exc
+    if isinstance(data, dict):
+        data = data.get("comments")
+    if not isinstance(data, list):
+        raise CliError("unexpected Jira comment list; refusing to post", 4)
+    texts = []
+    for comment in data:
+        if not isinstance(comment, dict) or "body" not in comment:
+            raise CliError("incomplete Jira comment list; refusing to post", 4)
+        texts.append(plain_adf_comment(comment["body"]))
+    if body in texts:
+        return True
+    if any(text.rstrip("\n") == body.rstrip("\n") for text in texts):
+        raise CliError("a Jira comment differs only in trailing newlines; inspect it before posting", 4)
+    return False
+
+
+def post_acli_comment(story: Story, state: dict[str, Any], token: str) -> tuple[dict[str, Any], int]:
+    """Post an approved comment once; persist pending before the external write."""
+    old = ledger_entry(state, "jira-comment.comment")
+    pending = bool(old and old.get("status") in ("in_progress", "failed"))
     begin = begin_op(story, state, "jira-comment", "comment", token)
     if begin["action"] == "skip":
-        return begin
+        return begin, 0
     _, data = verify_payload(story, state, "jira-comment")
-    dup = jira_comment_duplicate(story, data.decode())
-    if dup is True:
+    try:
+        body = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise CliError("Jira comment payload must be UTF-8", 2) from exc
+    if exact_jira_comment_exists(story, body):
         set_op(state, "jira-comment.comment", "done", begin["sha256"], "existing comment")
-        return {"op": "jira-comment.comment", "action": "adopted-existing"}
-    result = run(["acli", "jira", "workitem", "comment", "create", "--key", story.key,
-                  "--body-file", str(payload_paths(story, "jira-comment"))], timeout=120)
-    if result.returncode != 0:
-        set_op(state, "jira-comment.comment", "failed", begin["sha256"])
-        return {"op": "jira-comment.comment", "action": "failed",
-                **record_failure(state, "jira-comment.comment", result.stderr + result.stdout)}
+        state["failures"].pop("jira-comment.comment", None)
+        return {"op": "jira-comment.comment", "action": "adopted-existing"}, 0
+    if pending:
+        raise CliError("a prior comment write has an uncertain outcome; inspect Jira and decide before retrying", 4)
+    # Persist before starting a subprocess: a crash or timeout must not be retried blindly.
+    story.save(state)
+    fd, filename = tempfile.mkstemp(dir=story.dir, prefix=".comment-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        result = run(["acli", "jira", "workitem", "comment", "create", "--key", story.key,
+                      "--body-file", filename], cwd=story.repo, timeout=120)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(filename)
+    if result.returncode:
+        return {"op": "jira-comment.comment", "action": "uncertain", "retry_allowed": False,
+                "error": "comment creation failed or timed out; inspect Jira before any retry"}, 4
     set_op(state, "jira-comment.comment", "done", begin["sha256"], "acli")
     state["failures"].pop("jira-comment.comment", None)
-    return {"op": "jira-comment.comment", "action": "done", "via": "acli"}
+    return {"op": "jira-comment.comment", "action": "done", "via": "acli"}, 0
 
 
 # --------------------------------------------------------------------------- read-only checks
@@ -1107,7 +1176,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--token", required=True)
     sp = sub.add_parser("jira-comment-draft", help="render and save a Jira comment for approval")
     story_args(sp)
-    sp = sub.add_parser("jira-comment-acli", help="approved fallback when the Atlassian MCP comment failed")
+    sp = sub.add_parser("jira-comment-post", help="post an approved Jira comment through acli")
+    story_args(sp)
+    sp.add_argument("--token", required=True)
+    sp = sub.add_parser("jira-comment-acli", help="legacy alias for jira-comment-post")
     story_args(sp)
     sp.add_argument("--token", required=True)
     sp = sub.add_parser("preflight")
@@ -1244,9 +1316,9 @@ def story_command(story: Story, state: dict[str, Any], args: argparse.Namespace)
         text = render_jira_comment(state)
         saved = save_payload(story, state, "jira-comment", text.encode("utf-8"))
         return {**saved, "body": text}, 0, True
-    if cmd == "jira-comment-acli":
-        result = do_acli_comment(story, state, args.token)
-        return result, 1 if result["action"] == "failed" else 0, True
+    if cmd in ("jira-comment-post", "jira-comment-acli"):
+        result, code = post_acli_comment(story, state, args.token)
+        return result, code, True
     if cmd == "preflight":
         results = preflight(story, state, args.check or ["git", "jira", "github"], args.write)
         ok = all(r["status"] != "fail" for r in results)

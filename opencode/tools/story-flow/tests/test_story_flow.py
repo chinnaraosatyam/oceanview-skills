@@ -591,6 +591,71 @@ class StoryTests(unittest.TestCase):
         self.assertTrue(out.getvalue().startswith(f"# Story Flow report: {KEY}\n"))
         self.assertFalse((self.repo / "docs" / KEY / "final.md").exists())
 
+    def _approved_jira_comment(self) -> tuple[str, bytes]:
+        cli("init", *self.base)
+        body = b"PR: https://github.com/o/n/pull/42\nCheck: pass\n"
+        _, saved = cli("payload", *self.base, "save", "--kind", "jira-comment", stdin=body)
+        _, approval = cli("approve", *self.base, "--kind", "jira-comment", "--sha256", saved["sha256"])
+        return approval["token"], body
+
+    def test_jira_comment_post_uses_exact_approved_bytes_and_is_idempotent(self) -> None:
+        token, body = self._approved_jira_comment()
+        calls = []
+
+        def runner(command: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+            calls.append(command)
+            if "list" in command:
+                self.assertIn("--paginate", command)
+                return subprocess.CompletedProcess(command, 0, "[]", "")
+            self.assertEqual(Path(command[command.index("--body-file") + 1]).read_bytes(), body)
+            return subprocess.CompletedProcess(command, 0, "created", "")
+
+        with patch.object(sf, "run", side_effect=runner):
+            code, result = cli("jira-comment-post", *self.base, "--token", token)
+            self.assertEqual((code, result["action"]), (0, "done"))
+            code, result = cli("jira-comment-post", *self.base, "--token", token)
+            self.assertEqual((code, result["action"]), (0, "skip"))
+        self.assertEqual(len(calls), 2)
+
+    def test_jira_comment_post_adopts_exact_existing_comment(self) -> None:
+        token, body = self._approved_jira_comment()
+        listing = json.dumps([{"body": body.decode()}])
+        with patch.object(sf, "run", return_value=subprocess.CompletedProcess([], 0, listing, "")) as runner:
+            code, result = cli("jira-comment-post", *self.base, "--token", token)
+        self.assertEqual((code, result["action"]), (0, "adopted-existing"))
+        self.assertEqual(runner.call_count, 1)
+
+    def test_jira_comment_post_rejects_tampered_payload_before_lookup(self) -> None:
+        token, _ = self._approved_jira_comment()
+        path = self.repo / "docs" / KEY / "payloads" / "jira-comment.payload"
+        path.write_text("changed")
+        with patch.object(sf, "run") as runner:
+            code, result = cli("jira-comment-post", *self.base, "--token", token)
+        self.assertEqual(code, 4, result)
+        self.assertIn("hash mismatch", result["error"])
+        runner.assert_not_called()
+
+    def test_jira_comment_post_fails_closed_when_lookup_fails(self) -> None:
+        token, _ = self._approved_jira_comment()
+        with patch.object(sf, "run", return_value=subprocess.CompletedProcess([], 1, "", "offline")) as runner:
+            code, result = cli("jira-comment-post", *self.base, "--token", token)
+        self.assertEqual(code, 4, result)
+        self.assertEqual(runner.call_count, 1)
+
+    def test_jira_comment_post_timeout_is_not_blindly_retried(self) -> None:
+        token, _ = self._approved_jira_comment()
+
+        def runner(command: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(command, 0 if "list" in command else 124, "[]", "")
+
+        with patch.object(sf, "run", side_effect=runner) as mock_run:
+            code, result = cli("jira-comment-post", *self.base, "--token", token)
+            self.assertEqual((code, result["action"]), (4, "uncertain"))
+            code, result = cli("jira-comment-post", *self.base, "--token", token)
+            self.assertEqual(code, 4, result)
+            self.assertIn("uncertain", result["error"])
+        self.assertEqual(mock_run.call_count, 3)  # two lookups, one attempted create
+
     def test_jira_comment_draft_saves_exact_text_and_resets_changed_approval(self) -> None:
         cli("init", *self.base)
         cli("state", *self.base, "set", "--field", "pr_url=https://github.com/o/n/pull/42",

@@ -84,7 +84,7 @@ opencode</code></pre>
     <tr><td>9</td><td>Scripted checks</td><td>Runs lint, type-check, tests, coverage, and applicable Terraform format checks without AI.</td></tr>
     <tr><td>10</td><td>Review loop</td><td>Two rounds by default. Sonnet fixes concrete findings; Opus escalates after repeated failure.</td></tr>
     <tr><td>11</td><td>Final checks and publish</td><td><span class="gate">Approval required</span> The helper commits and pushes; <code>story-git</code> creates the draft PR via GitHub MCP.</td></tr>
-    <tr><td>12</td><td>Post Jira comment</td><td><span class="gate">Approval required</span> The helper drafts the exact comment; <code>story-jira</code> posts the approved text via Atlassian MCP.</td></tr>
+    <tr><td>12</td><td>Post Jira comment</td><td><span class="gate">Approval required</span> The helper drafts the exact comment and posts the approved text via <code>acli</code>.</td></tr>
     <tr><td>13</td><td>Wrap up</td><td><code>story_flow.py finish --write</code> prints Markdown and saves <code>docs/&lt;KEY&gt;/final.md</code>.</td></tr>
   </table>
 

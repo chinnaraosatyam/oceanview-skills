@@ -14,6 +14,7 @@ Install the following tools before the workflow:
 - **RTK** (recommended) — compresses Git and shell output. Agents fall back to plain commands if RTK is unavailable.
 - **Graphify** (optional) — builds a local code graph for faster repository navigation.
 - **uv or pipx** — used only if the installer needs to install Graphify.
+- **Atlassian CLI (`acli`)** — required for posting approved Jira comments.
 
 You also need:
 
@@ -36,6 +37,8 @@ Sign in to:
 
 - `atlassian`
 - `github`
+
+Authenticate `acli` for the same Jira site, and verify it with `acli jira auth status` before posting a comment.
 
 Set the GitHub token in your shell environment:
 
@@ -213,7 +216,7 @@ You must approve **Push and create draft PR** before commit or push occurs. The 
 
 ### 12. Post the Jira comment
 
-After publishing, the helper's `jira-comment-draft` command creates and saves a comment from recorded state. Review the exact text and hash, then approve it before `story-jira` posts it through Atlassian MCP. Missing information is marked as not recorded; the helper requires a recorded PR URL. Editing or regenerating different text invalidates the previous approval.
+After publishing, `jira-comment-draft` creates and saves a comment from recorded state. Review the exact text and hash, then approve it before `jira-comment-post` posts through `acli`. Missing information is marked as not recorded; the helper requires a recorded PR URL. Editing or regenerating different text invalidates the previous approval. If the remote comment check is inconclusive or a write times out, inspect Jira before any retry.
 
 ### 13. Wrap up
 
@@ -261,7 +264,7 @@ Important files:
 - `execution-log.jsonl` — helper operations and outcomes.
 - `handoff.md` / `final.md` — generated handoff and final reports.
 
-The helper renders a Jira comment with `jira-comment-draft` and prints the final report with `finish`; it does not currently create subtasks or post comments via Jira REST. Both Jira writes remain approval-gated MCP operations.
+The helper renders a Jira comment with `jira-comment-draft`, posts the approved comment through `acli`, and prints the final report with `finish`. Subtask creation remains an approval-gated MCP operation.
 
 Do not edit `workflow-state.json`, payloads, approvals, or logs manually. Use `story_flow.py` to inspect or update state.
 
@@ -295,7 +298,7 @@ Approval tokens expire after 30 minutes.
 - Never use `git add -f` or add secrets and environment files.
 - Never change or weaken tests to make a failing check pass.
 - Never transition, assign, edit, or delete existing Jira issues.
-- Never use `acli` for Jira writes outside an explicitly approved fallback.
+- Only post Jira comments through the approved helper command; never use `acli` for other Jira writes in Story Flow.
 - Do not discard unrelated work. Stop and ask for the correct next action.
 
 ## Troubleshooting

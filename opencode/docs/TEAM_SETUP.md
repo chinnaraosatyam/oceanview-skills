@@ -19,7 +19,7 @@ This guide sets up the Story Flow workflow (`/story OCEAN-1234`) and its agents,
 | Python 3.11+ | `python3 --version`; required by the Story Flow helper CLI. Follow the project runtime requirements for Lambda development. |
 | go-task, Terraform and Poetry | Run `task --version`, `terraform version`, and `poetry --version`; needed for package checks and dependencies. |
 | GitHub Copilot access | Sign in and check `/models` in OpenCode. Required models are listed below. |
-| Jira access | Access to `otto-eg.atlassian.net`; authenticate the `atlassian` MCP after installation (section 4). |
+| Jira access | Access to `otto-eg.atlassian.net`; authenticate both the `atlassian` MCP and `acli` for approval-gated comments (section 4). |
 | GitHub access and fine-grained PAT | Repository access plus the permissions in section 4 are needed for GitHub MCP and draft PRs. Never commit the token. |
 
 Models used by the configured workflow: `claude-sonnet-5.5` (planning, coding, and routine fixes), `claude-opus-5.5` (exceptional fix escalation), `gpt-6.2-sol`, `mai-code-2` (reviews and orchestration), `claude-haiku-5.5`, `mai-code-2-flash`, and `gpt-6-luna` (mechanical steps). If a model is unavailable, the workflow asks for an alternative. Optional: [RTK](https://github.com/rtk-ai/rtk) compresses command output; the workflow falls back to plain commands when it is missing.
@@ -68,7 +68,7 @@ The graph can take time to build. Code-only extraction runs locally without a mo
 
 ## 4. Sign in to the MCP servers
 
-**Atlassian (Jira).** The workflow writes through the Atlassian MCP server (OAuth). `acli` is optional: the Story Flow CLI uses it only for read-only checks and an explicitly approved comment fallback.
+**Atlassian (Jira).** Jira reads and subtask creation use Atlassian MCP (OAuth); approved comments use `acli`. Install `acli`, authenticate it for the same Jira site, and check `acli jira auth status` before posting a comment.
 1. Open OpenCode inside your `oceanview_amazonconnect` checkout.
 2. Run `/mcps`, select `atlassian`, and sign in in the browser.
 3. Check that `opencode mcp list` shows `✓ atlassian connected`.

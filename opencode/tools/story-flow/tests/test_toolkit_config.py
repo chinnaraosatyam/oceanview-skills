@@ -38,6 +38,8 @@ class ToolkitConfigTests(unittest.TestCase):
         step = text.split("### 12. Comment on the story", 1)[1].split("## Token budget", 1)[0]
         self.assertIn("$SF jira-comment-draft $S", step)
         self.assertIn("$SF approve", step)
+        self.assertIn("$SF jira-comment-post $S --token <t>", step)
+        self.assertNotIn("launch `story-jira`", step)
 
     def test_story_git_blocks_force_push_flags(self) -> None:
         text = (ROOT / "opencode" / "agents" / "story-git.md").read_text()

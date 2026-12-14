@@ -71,7 +71,8 @@ $SF approve $S --kind publish --sha256 <hash shown at the gate>   # prints token
 $SF publish $S commit --token <t>; $SF publish $S push --token <t>
 $SF op $S begin|done|fail --kind publish --op pr --token <t> [--ref URL] [--error MSG]
 $SF jira-comment-draft $S                     # render and save exact text for the approval gate
-$SF jira-comment-acli $S --token <t>          # approved fallback only
+$SF approve $S --kind jira-comment --sha256 <hash shown at the gate>
+$SF jira-comment-post $S --token <t>           # post approved comment using acli
 $SF report $S --kind handoff|final [--write]  # JSON containing Markdown
 $SF finish $S [--write]                       # final Markdown on stdout
 ```
@@ -120,7 +121,14 @@ checks, reviews, and open items. It saves the exact text as the `jira-comment`
 payload and returns the body and SHA-256 for the user to review. It does not
 post to Jira. Replacing a different payload invalidates its prior approval; edits
 must be saved and approved again using the normal payload protocol. Missing
-information is marked as not recorded, never inferred.
+information is marked as not recorded, never inferred. After approval,
+`jira-comment-post` requires an authenticated `acli` and verifies the approved
+payload. It uses a paginated JSON comment lookup, compares complete plain-text
+bodies, persists an in-progress ledger entry before posting, and stops if the
+lookup or comparison is inconclusive. A failed or timed-out create has an
+uncertain outcome: inspect Jira before deciding how to proceed. Unsupported rich
+comments block posting rather than risking a false duplicate decision. The legacy
+`jira-comment-acli` command uses the same guarded path.
 
 ### Publish payload (`--kind publish`)
 
@@ -162,10 +170,9 @@ The default review loop is 2 rounds. Review fixes prefer Sonnet for concrete fil
   `unknown`. Only `transient`/`unknown` allow a retry; two identical failures in
   a row block the operation until the user decides.
 - Never merges, rebases, transitions, assigns, or edits Jira issues. Jira
-  comments go through the Atlassian MCP; `jira-comment-acli` is an approved
-  fallback that first checks for an identical existing comment.
-- Direct Jira REST subtask creation and comment posting, and a `gh`-based `ship`
-  helper, are not implemented. The `/story-ship` phase command is separate.
+  comments are posted through the approval-gated `jira-comment-post` command.
+- Direct `acli` subtask creation and a `gh`-based `ship` helper are not
+  implemented. The `/story-ship` phase command is separate.
 
 ## Tests
 

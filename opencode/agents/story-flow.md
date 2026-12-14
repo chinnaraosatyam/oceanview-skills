@@ -171,7 +171,7 @@ Every mechanical operation goes through `story_flow.py` (standard library Python
 | Duplicates | `$SF dup-check $S --kind branch --branch <b>` (local + remote git) / `--kind pr` (GitHub REST read) / `--kind jira-comment` (ledger + `acli` comment list when available) / `--kind subtasks` (**local ledger only**; it does not query Jira; `story-jira` itself skips summaries that already exist on the story) |
 | Save exact gate payload | `$SF payload $S save --kind subtasks/publish/jira-comment --file <tmp file>`; `$SF jira-comment-draft $S` renders and saves a comment from recorded state |
 | Record approval | `$SF approve $S --kind <kind> --sha256 <hash shown at the gate>` -> token |
-| Gated writes | `$SF publish $S commit/push --token <t>`; `$SF op $S begin/done/fail --kind <kind> --op <op> --token <t>` |
+| Gated writes | `$SF publish $S commit/push --token <t>`; `$SF jira-comment-post $S --token <t>`; `$SF op $S begin/done/fail --kind <kind> --op <op> --token <t>` for subagent writes |
 | Ledger / failures | `$SF op $S status` |
 | Handoff / final report | `$SF report $S --kind handoff --write` / `$SF finish $S --write` (direct Markdown) |
 
@@ -180,10 +180,10 @@ Every mechanical operation goes through `story_flow.py` (standard library Python
 2. **Duplicate check**: `$SF dup-check` for the artifact (branch, PR, Jira comment, subtasks ledger). An existing artifact is adopted and recorded, never created twice.
 3. **Exact payload persistence**: write the final payload to a temp file under `docs/<KEY>/`, then `$SF payload $S save`. Show the user the saved content and its `sha256` (first 12 chars) at the gate. Edits mean save again and ask again.
 4. **Approval**: only after the user picks the approve option in this session run `$SF approve ... --sha256 <hash>` and keep the token in memory (it is never logged). Tokens expire after 30 minutes; expired or mismatched: show the payload and ask again.
-5. **Ledger**: run the operation via the CLI (`publish commit/push`) or bracket a subagent write with `$SF op $S begin` (action `run` -> launch; `skip` -> already done, reuse `ref`) and `$SF op $S done --ref <key/URL/SHA>` or `$SF op $S fail --error "<verbatim error>"`.
+5. **Ledger**: run the operation via the CLI (`publish commit/push`, `jira-comment-post`) or bracket a subagent write with `$SF op $S begin` (action `run` -> launch; `skip` -> already done, reuse `ref`) and `$SF op $S done --ref <key/URL/SHA>` or `$SF op $S fail --error "<verbatim error>"`.
 6. **Idempotent partial publish**: operations run in ledger order (`commit` -> `push` -> `pr`). After any interruption rerun the same sequence with the same token; done operations return `skip`, existing commits or remote heads are adopted.
 7. **Failure cap**: on `fail` the CLI returns `class` and `retry_allowed`. Retry at most once and only if `retry_allowed`; two identical failures block the operation (exit 4, `next` reports `blocked`). Then show the error and ask **Retry later / Skip / Stop**; never loop.
-8. **acli fallback (Jira comment only)**: only if the Atlassian MCP comment failed with class `auth` or `transient` and the user explicitly approves the fallback in a separate question, run `$SF jira-comment-acli $S --token <t>` with the same approved payload. It checks for an identical existing comment first. Never use acli for anything else.
+8. **Jira comment**: use `$SF jira-comment-post` after the standard payload approval. It performs its own duplicate check and durable ledger updates; do not bracket it with `op begin/done` or use the legacy fallback. An uncertain outcome requires human inspection, not an automatic retry.
 
 ## Session hygiene (token saving)
 - Every model call re-sends the whole session, so start `/story` in a **new session**. If this session already holds earlier, unrelated conversation, say so in one line and ask **Start a new session (recommended) / Continue here**. On "new session" tell the user to open a new session and run the same `/story` command, then stop.
@@ -202,7 +202,7 @@ A local [Graphify](https://github.com/Graphify-Labs/graphify) graph lets subagen
 - Never read `graph.json` or the graph report yourself.
 
 ## Atlassian access
-Use the `atlassian` MCP server; `acli` only through the approved fallback in the write protocol. Use cloudId `otto-eg.atlassian.net` (or `getAccessibleAtlassianResources` once). On an auth error tell the user to open `/mcps`, select `atlassian`, and sign in; then stop. GitHub writes go through the `github` MCP server, never `gh`.
+Use the `atlassian` MCP server for Jira reads and subtask creation, and the helper's approved `acli` path for Jira comments. Use cloudId `otto-eg.atlassian.net` (or `getAccessibleAtlassianResources` once). On an MCP auth error tell the user to open `/mcps`, select `atlassian`, and sign in; on `acli` auth failure ask them to sign in through `acli`; then stop. GitHub writes go through the `github` MCP server, never `gh`.
 
 ## Model per step
 Launch each subagent with the `subagent` tool and set its `model` parameter exactly as below. The user explicitly requested a model per step, sized to the work:
@@ -233,7 +233,7 @@ Reviews use a different model family (GPT) than the implementer (Claude), so fin
 | 10 fix escalation | Escalate only after Sonnet fails twice on the same finding | `story-implementer` (`mode=fix`) | Large | `github-copilot/claude-opus-5.5#medium` |
 | 10 re-check | Checks after fixes | `$SF checks run`; `story-implementer` only for fixable failures | None / Medium | `github-copilot/claude-sonnet-5.5#medium` for fixes |
 | 11 | Final checks, commit, push, draft PR | `$SF checks run`, `$SF publish`, then `story-git` (`action=pr`) | None / Small | `github-copilot/mai-code-2-flash#low` for PR |
-| 12 | Comment PR link on story | `story-jira` (`action=comment`) | Small | `github-copilot/claude-haiku-5.5#low` |
+| 12 | Comment PR link on story | `$SF jira-comment-draft` + `$SF jira-comment-post` | None | None |
 | 13 | Wrap-up report | you (orchestrator) | Medium | `github-copilot/mai-code-2` (session model) |
 | any | Codebase search | `explore` | Small | `github-copilot/mai-code-2-flash#low` |
 
@@ -301,7 +301,7 @@ Record each round with `$SF state $S add-review --round r --findings H/M/L --fix
 3. On approval: `$SF approve $S --kind publish --sha256 <hash>`, then `$SF publish $S commit --token <t>`, then `$SF publish $S push --token <t>`, then `$SF op $S begin --kind publish --op pr --token <t>`; on `run` launch `story-git` with `action=pr REPO=<REPO> sf=<CLI path> payload=docs/<KEY>/payloads/publish.payload sha256=<approved hash> branch=<branch>` and record `$SF op $S done --kind publish --op pr --ref <PR URL>` (or `fail` with the verbatim error). An open PR found by `dup-check` is recorded with `op begin` + `op done --ref <url>` instead of creating another. Follow the failure cap of the write protocol.
 
 ### 12. Comment on the story (gate)
-Run `$SF jira-comment-draft $S` to render and save the exact comment from recorded state. Show its `body` and `sha256`; entries not recorded are explicitly marked. For edits, save the revised text with `$SF payload $S save --kind jira-comment --file <tmp file>` and show the new hash. Run `$SF dup-check $S --kind jira-comment`. Ask **Post comment / Edit / Skip**. On approval: `$SF approve`, `$SF op $S begin --kind jira-comment --op comment --token <t>`, launch `story-jira` with `action=comment`, `REPO=<REPO>`, `sf=<CLI path>`, `payload=docs/<KEY>/payloads/jira-comment.payload`, and `sha256=<approved hash>`, then `op done` or `op fail`. MCP failure: follow the approved acli fallback rule of the write protocol.
+Run `$SF preflight $S --check jira --write`; unless `jira.acli-auth` is `ok`, stop and ask the user to install or authenticate `acli`. Run `$SF jira-comment-draft $S` to render and save the exact comment from recorded state. Show its `body` and `sha256`; entries not recorded are explicitly marked. For edits, save revised text with `$SF payload $S save --kind jira-comment --file <tmp file>` and show the new hash. Ask **Post comment / Edit / Skip**. On approval run `$SF approve` and `$SF jira-comment-post $S --token <t>`. The helper checks all comments, persists pending state before posting through `acli`, and records the result. If lookup fails or a previous write is uncertain, stop and ask the user to inspect Jira; never blindly retry, bypass the check, or launch a second writer.
 
 ## Token budget
 - Batch independent subagent launches and tool calls into one turn.

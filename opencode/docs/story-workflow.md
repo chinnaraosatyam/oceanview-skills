@@ -1,6 +1,6 @@
 # Story Flow: 13-Step Jira Story Workflow
 
-This workflow takes one Jira story in `oceanview_amazonconnect` from gap analysis to a reviewed draft pull request and a comment on the story. The `story-flow` orchestrator uses the deterministic helper for mechanical work and delegates planning, implementation, review, and some external writes. Jira writes normally use Atlassian MCP, and draft PR creation uses GitHub MCP. The helper also uses Git, read-only GitHub REST checks, and optional `acli` checks or a separately approved comment fallback.
+This workflow takes one Jira story in `oceanview_amazonconnect` from gap analysis to a reviewed draft pull request and a comment on the story. The `story-flow` orchestrator uses the deterministic helper for mechanical work and delegates planning, implementation, review, and some external writes. Jira subtasks use Atlassian MCP, approved Jira comments use `acli`, and draft PR creation uses GitHub MCP. The helper also uses Git and read-only GitHub REST checks.
 
 ```
 /story OCEAN-1234 [REPO=<path>] [from=<n>] [only=<n>] [release=vN] [review-rounds=2]
@@ -66,7 +66,7 @@ flowchart TD
 
     subgraph CLOSE[" 6 · Close "]
         G12{{"⛔ Post comment?"}}:::gate
-        S12["12 · Draft comment with CLI; post via Jira<br/><small>story_flow.py + story-jira · claude-haiku-5.5</small>"]
+        S12["12 · Draft and post approved Jira comment<br/><small>story_flow.py + acli · no AI writer</small>"]
         S13["13 · Wrap-up report<br/><small>story_flow.py finish · no AI rendering</small>"]
         G12 --> S12 --> S13
     end
@@ -109,7 +109,7 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | CLI; `story-implementer` for fixable failures | None / `claude-sonnet-5.5` | Checks table | Must pass or accepted |
 | 10 | Harden | Local review loop: review, fix, **rerun checks** (2 rounds default) | `code-review` + `story-implementer` + CLI | `gpt-6.2-sol` / `claude-sonnet-5.5` | Round table | — |
 | 11 | Ship | **Final checks**, then commit, push, and open a draft PR to `release/vN` | CLI + `story-git` | None / `mai-code-2-flash` | PR URL | ⛔ Push + PR |
-| 12 | Close | Draft the comment from state, then post it | `story_flow.py` + `story-jira` | None for draft / `claude-haiku-5.5` for posting | Jira comment | ⛔ Post |
+| 12 | Close | Draft and post the approved comment | `story_flow.py` + `acli` | None for drafting or posting | Jira comment | ⛔ Post |
 | 13 | Close | Render the final report | `story_flow.py` + orchestrator | None for report rendering | `docs/<KEY>/final.md` | — |
 
 ## Where tests and lint run
@@ -178,7 +178,7 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 9. **Checks.** The CLI runs lint, type check, tests (with coverage), and applicable `terraform fmt -check` for each touched package, sequentially and without an AI call. Fixable Python check failures go to `story-implementer` with the relevant diagnostics, followed by another scripted run (at most three repairs per check). Missing prerequisites and timeouts require a user decision; Terraform formatting remains verification-only. The workflow does not continue until all checks pass, unless you accept a failure as an open item.
 10. **Review loop (up to 2 rounds by default, local).** Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the affected packages. Concrete file/line findings are fixed by Sonnet; Opus is used only after repeated failure on the same finding. Nothing is committed or pushed. The loop ends at the first clean round.
 11. **Final checks, push, and draft PR.** Lint, type check, tests, and `terraform fmt -check` run one last time for every package that changed since its last passing check. Only when they pass do you see the commit message, files, checks table, review table, and payload hash for approval. The CLI then commits and pushes (never force), and `story-git` creates the draft PR from the same hashed payload with the repository's PR template.
-12. **Jira comment.** `story_flow.py jira-comment-draft` renders and saves the comment from recorded state, including the PR link, branch, subtask reference, checks, reviews, and open items. You approve the exact text and hash before the existing Jira writer posts it; missing information is marked as not recorded.
+12. **Jira comment.** `story_flow.py jira-comment-draft` renders and saves the comment from recorded state, including the PR link, branch, subtask reference, checks, reviews, and open items. After you approve the exact text and hash, `jira-comment-post` checks the remote comments and posts using `acli`. Missing information is marked as not recorded. An inconclusive lookup or uncertain write stops for human inspection.
 13. **Wrap-up.** After recording the actual step statuses, the orchestrator runs `story_flow.py finish --repo <REPO> --key <KEY> --write` and presents its Markdown directly. It includes the state, PR URL, recorded subtask keys, available check and review tables, open items, and a next command when work remains. The same report is saved to `docs/<KEY>/final.md`.
 
 ## Run and resume
@@ -209,20 +209,20 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 | Pick the resume step (`next`) | Code changes and fixes (`story-implementer`) |
 | Branch naming and creation (`branch-name`, `create-branch`) | Reviews (`code-review`) |
 | Package checks, fingerprints, which checks must rerun, cache freshness | Minimal fixes for actionable check failures (`story-implementer`) |
-| Render comment draft from state; save exact payloads with SHA-256, verify hashes, issue approval tokens | Jira subtasks and comments via Atlassian MCP (`story-jira`) |
+| Render and post approved comment using `acli`; save exact payloads and issue approval tokens | Jira subtasks via Atlassian MCP (`story-jira`) |
 | Read-only preflight for git, Jira (`acli`), GitHub | Draft PR via GitHub MCP (`story-git action=pr`) |
 | Duplicate checks, operation ledger, commit and push | |
 | Failure classification, two-identical-failure cap, execution log, handoff/final reports | |
 
 Duplicate detection scope: `branch` checks local and remote git, `pr` reads open PRs through the GitHub REST API, `jira-comment` checks the ledger and, when `acli` is available, the story's comments. `subtasks` checks the **local ledger only** and does not query Jira; `story-jira` separately skips summaries that already exist on the story.
 
-**Not implemented:** deterministic Jira REST subtask creation, a `gh`-based `story_flow.py ship` command, and Jira REST comment posting. `/story-ship` is an OpenCode phase command, not the proposed helper command. The existing MCP writers and approval gates remain in use. Graphify queries are read-only and agents must not read or grep `graph.json`; an automatically generated `graph-slice.txt` is not currently provided. Token-saving percentages for these proposed changes have not been measured.
+**Not implemented:** prefetching Jira context with `acli`, deterministic `acli` subtask creation, and a `gh`-based `story_flow.py ship` command. `/story-ship` is an OpenCode phase command, not the proposed helper command. The existing MCP subtask and PR writers and approval gates remain in use. Graphify queries are read-only and agents must not read or grep `graph.json`; an automatically generated `graph-slice.txt` is not currently provided. Token-saving percentages for these proposed changes have not been measured.
 
-Write protocol for every Jira or GitHub write: write preflight -> duplicate check -> save the exact payload -> you approve the shown hash -> `approve` issues a 30-minute token -> the operation runs through the ledger (`begin`/`done`/`fail`). Subagents receive `payload=<path>` and `sha256=<hash>` and verify the hash with the CLI before writing. Done operations are skipped on rerun, so a partially finished publish resumes safely. Two identical failures block the operation until you decide. The `acli` Jira comment is a fallback only after an MCP failure and a separate approval.
+Write protocol: preflight -> save and show the exact payload -> approve its hash -> the operation runs through the ledger. Subtask and PR subagents verify the saved payload before writing. For comments, `jira-comment-post` verifies approval, checks comments, and records an in-progress operation before posting; uncertain outcomes require human inspection and must not be blindly retried. Approval tokens expire after 30 minutes.
 
 ## Safety rules
 
-- Jira is accessed through the Atlassian MCP server. `acli` is used only for read-only preflight/duplicate checks and the separately approved comment fallback. Sign in via `/mcps` → `atlassian`.
+- Jira reads and subtask creation use Atlassian MCP; approved comments use `acli`. Authenticate both before starting the workflow. An inconclusive comment lookup or uncertain write stops for human inspection.
 - GitHub writes go through the GitHub MCP server (PR) or the CLI's approved `git push`, never `gh`. The CLI reads GitHub only with REST GET requests.
 - Force-push, merge, rebase, `terraform apply`, and AWS calls are blocked by agent permissions and by the CLI.
 - Existing Jira issues are never edited, transitioned, assigned, or deleted.
