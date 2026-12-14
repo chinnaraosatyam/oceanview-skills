@@ -100,6 +100,18 @@ the check and provide its value as `--before`; if files change, rerun.
  "pr": {"title": "OCEAN-1234: ...", "base": "release/v9", "body": "...", "draft": true}}
 ```
 
+## Phase commands
+
+Use separate sessions to reduce orchestrator context:
+
+- `/story-plan OCEAN-1234` — steps 1-6
+- `/story-build OCEAN-1234` — steps 7-10
+- `/story-ship OCEAN-1234` — steps 11-13
+
+The canonical `workflow-state.json` and generated handoff file preserve the approved plan, branch, packages, checks, reviews, and remaining operations. A resumed phase must verify the repository, branch, and working tree before continuing.
+
+The default review loop is 2 rounds. Review fixes prefer Sonnet for concrete file/line findings. Opus is used only after repeated failure on the same finding. Explicit `review-rounds=3` or `review-rounds=4` retains more rounds.
+
 ## Safety rules
 
 - A write runs only with a token from `approve`, which is issued only when the

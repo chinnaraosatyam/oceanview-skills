@@ -21,10 +21,10 @@ permissions:
     effect: allow
   - action: shell
     resource: "git *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "rtk git *"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "git fetch*"
     effect: allow
@@ -111,7 +111,7 @@ permissions:
     effect: allow
   - action: shell
     resource: "graphify extract*"
-    effect: deny
+    effect: ask
   - action: shell
     resource: "graphify update*"
     effect: deny
@@ -126,7 +126,7 @@ permissions:
     effect: deny
   - action: shell
     resource: "rtk bypass*"
-    effect: deny
+    effect: ask
 ---
 You are the Code Review agent for the `oceanview_amazonconnect` repository (`REPO`).
 

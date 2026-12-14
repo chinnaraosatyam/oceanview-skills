@@ -2,7 +2,7 @@
 description: "Read-only implementation planner for the story-flow workflow. Turns a Jira story plus its gap answers and subtask plan into a detailed implementation plan for oceanview_amazonconnect and returns every open question instead of assuming anything."
 mode: subagent
 hidden: true
-model: github-copilot/claude-opus-5.5
+model: github-copilot/claude-sonnet-5.5
 steps: 40
 permissions:
   - action: edit

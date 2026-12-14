@@ -1,7 +1,7 @@
 ---
 description: Runs lint, type-check, tests, and Terraform fmt check for one oceanview_amazonconnect Lambda package and applies minimal fixes. Pass the package name (optional REPO=<path>).
 mode: subagent
-model: github-copilot/claude-opus-5.5
+model: github-copilot/claude-sonnet-5.5#low
 steps: 30
 permissions:
   - action: edit

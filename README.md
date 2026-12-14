@@ -2,7 +2,7 @@
 
 ## OpenCode kit: one-line install
 
-The [`opencode/`](opencode/) folder contains the **Story Flow** workflow for [OpenCode](https://opencode.ai). It runs a Jira story through 13 steps: gaps, subtasks, branch, plan, implement, review, draft PR, checks, a 4-round review loop, and a Jira comment. It uses the Atlassian and GitHub MCP servers. See the [visual workflow guide](opencode/docs/story-workflow.md) and the [team setup guide](opencode/docs/TEAM_SETUP.md).
+The [`opencode/`](opencode/) folder contains the **Story Flow** workflow for [OpenCode](https://opencode.ai). It runs a Jira story through 13 steps: gap analysis, subtasks, feature branch, plan, implementation, scripted checks, a review loop (2 rounds by default), final approval, commit/push, draft PR, and a Jira comment. It uses the Atlassian and GitHub MCP servers. See the [visual workflow guide](opencode/docs/story-workflow.md) and the [team setup guide](opencode/docs/TEAM_SETUP.md).
 
 **Install or update** (Linux, macOS, or WSL):
 
@@ -16,7 +16,7 @@ After installing:
 1. Open OpenCode in your `oceanview_amazonconnect` folder.
 2. Run `/mcps`, select `atlassian`, and sign in.
 3. Set `GITHUB_PERSONAL_ACCESS_TOKEN` in your shell profile so the workflow can create draft PRs.
-4. Run `/story OCEAN-1234`.
+4. Run `/story OCEAN-1234`, or use the phased commands `/story-plan`, `/story-build`, and `/story-ship`.
 
 | Task | Command |
 |---|---|

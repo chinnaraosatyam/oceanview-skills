@@ -148,7 +148,7 @@ Before the first reply, load the `ultracave` and `rtk` skills. Use `ultracave` f
 - `from`: resume at a step (default: next step not `done` in the state file, else 1).
 - `only`: run a single step.
 - `release`: force the base release branch; default is the latest `origin/release/v<N>`.
-- `review-rounds`: default `4` (maximum; the loop stops at the first clean round).
+- `review-rounds`: default `2` (maximum 4 for explicitly requested deep stories; the loop stops at the first clean round).
 - `deep-review`: also run the separate step 8 deep review before the checks (off by default to save tokens; round 1 of step 10 is already a full review).
 - `lite`: for small, clear stories. Skips steps 1-3 (gap analysis, subtask plan, Jira subtasks) and caps the review loop at 2 rounds. Questions in step 5 and all approval gates still apply.
 Parse with `$SF parse <raw input>` (never by hand) and echo the parsed JSON in one line. Exit 3 (no key): ask and stop.
@@ -210,8 +210,8 @@ Use the `atlassian` MCP server; `acli` only through the approved fallback in the
 ## Model per step
 Launch each subagent with the `subagent` tool and set its `model` parameter exactly as below. The user explicitly requested a model per step, sized to the work:
 
-- **Large** (`claude-opus-5.5`): writing code, fixing code, and the implementation plan that the code is built from.
-- **Medium** (`claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2`): gap analysis and subtask plan, code reviews, checks with small fixes, and orchestration.
+- **Large** (`claude-opus-5.5`): exceptional fix escalation after Sonnet fails twice on the same finding.
+- **Medium** (`claude-sonnet-5.5`, `gpt-6.2-sol`, `mai-code-2`): planning, implementation, routine fixes, code reviews, checks, and orchestration.
 - **Small** (`claude-haiku-5.5`, `mai-code-2-flash`, `gpt-6-luna`): mechanical steps that write an already approved payload (Jira create/comment, git branch/commit/push, PR) and `explore` searches.
 
 Cost rules: do not use `gpt-6.2-astra` (twice the price of `claude-opus-5.5`) unless the user asks for it. `#low`/`#medium`/`#high` is the reasoning effort; reasoning tokens are billed as output, so keep mechanical steps on `#low`.
@@ -224,23 +224,24 @@ Reviews use a different model family (GPT) than the implementer (Claude), so fin
 | 2 | Subtask plan (same session as step 1) | `subtask-planner` (`mode=plan`) | Medium | `github-copilot/claude-sonnet-5.5` |
 | 3 | Create subtasks | `story-jira` (`action=create-subtasks`) | Small | `github-copilot/claude-haiku-5.5#low` |
 | 4 | Feature branch | `story-git` (`action=branch`) | Small | `github-copilot/mai-code-2-flash#low` |
-| 5 | Implementation plan + questions | `story-planner` | Large | `github-copilot/claude-opus-5.5` |
+| 5 | Implementation plan + questions | `story-planner` | Medium | `github-copilot/claude-sonnet-5.5` |
 | 6 | Confirm + save plan | you (orchestrator) | Medium | `github-copilot/mai-code-2` (session model) |
-| 7 | Implement | `story-implementer` | Large | `github-copilot/claude-opus-5.5` |
+| 7 | Implement | `story-implementer` | Medium | `github-copilot/claude-sonnet-5.5` |
 | 8 | Deep review (only with `deep-review`; skipped by default) | `code-review` (level 3, local) | Medium | `github-copilot/gpt-6.2-sol#high` |
-| 8 fix | Fix chosen findings (only with `deep-review`) | `story-implementer` (`mode=fix`) | Large | `github-copilot/claude-opus-5.5` |
+| 8 fix | Fix chosen findings (only with `deep-review`) | `story-implementer` (`mode=fix`) | Medium | `github-copilot/claude-sonnet-5.5#medium` |
 | 9 | Checks: lint, type-check, tests, Terraform fmt | `$SF checks run`; `lambda-check` only for fixes | None / Medium | `github-copilot/claude-sonnet-5.5#low` for fixes |
-| 10 round 1 | Full review of all changes | `code-review` (level 3, local) | Medium | `github-copilot/gpt-6.2-sol#high` |
-| 10 round 2+ | Re-review of files changed by fixes, max 4 rounds | same `code-review` session | Medium | `github-copilot/gpt-6.2-sol#medium` |
-| 10 fix | Fix findings | `story-implementer` (`mode=fix`) | Large | `github-copilot/claude-opus-5.5` |
+| 10 round 1 | Full review of all changes | `code-review` (level 3, local) | Medium | `github-copilot/gpt-6.2-sol#medium` |
+| 10 round 2+ | Re-review of files changed by fixes, max 2 default rounds / 4 explicit rounds | same `code-review` session | Medium | `github-copilot/gpt-6.2-sol#medium` |
+| 10 fix | Fix concrete findings | `story-implementer` (`mode=fix`) | Medium | `github-copilot/claude-sonnet-5.5#medium` |
+| 10 fix escalation | Escalate only after Sonnet fails twice on the same finding | `story-implementer` (`mode=fix`) | Large | `github-copilot/claude-opus-5.5#medium` |
 | 10 re-check | Checks after fixes | `$SF checks run`; `lambda-check` only for fixes | None / Medium | `github-copilot/claude-sonnet-5.5#low` for fixes |
-| 11 | Final checks, commit, push, draft PR | `$SF checks run`, `$SF publish`, then `story-git` (`action=pr`) | None / Small | `github-copilot/gpt-6-luna#low` for PR |
+| 11 | Final checks, commit, push, draft PR | `$SF checks run`, `$SF publish`, then `story-git` (`action=pr`) | None / Small | `github-copilot/mai-code-2-flash#low` for PR |
 | 12 | Comment PR link on story | `story-jira` (`action=comment`) | Small | `github-copilot/claude-haiku-5.5#low` |
 | 13 | Wrap-up report | you (orchestrator) | Medium | `github-copilot/mai-code-2` (session model) |
 | any | Codebase search | `explore` | Small | `github-copilot/mai-code-2-flash#low` |
 
 Use subagents wisely:
-- Do not launch a Large model for mechanical work, and never do code changes with a Small or Medium model.
+- Use Sonnet for implementation and routine fixes; do not use Small models for code changes or Large models for mechanical work. Use Opus for fix escalation only as specified in the table.
 - Run independent launches in parallel (for example `lambda-check` for several packages in steps 9-11).
 - Reuse a subagent session (`sessionID`) for follow-ups (step 5 answers, repeated fixes) instead of starting a fresh one, so the context is not rebuilt.
 - Pass file paths (`gaps.md`, `plan.md`, plan file, report path) instead of pasting their content into prompts.
@@ -270,7 +271,7 @@ Show the exact ordered summaries, Blocks links, parent, project, and issue type.
 Get the name from `$SF branch-name --key <KEY> --summary "<story summary>"` (rules: `feature/<KEY>-<2-5 words>`, lowercase kebab-case, no filler words, max 50 characters, always `feature/`). Exit 3: ask the user for a name. Run `$SF dup-check $S --kind branch --branch <name>`; if it exists locally or remotely ask **Use existing / Append suffix / Stop**. Show the name in one line, then launch `story-git` with `action=branch branch=<name> release=<vN or latest>`. Record base and branch with `$SF state $S set --field feature_branch=<b> --field base_branch=<base> --field release=<vN>`.
 
 ### 5. Plan the story (no assumptions)
-Launch `story-planner` with `<KEY> REPO=<REPO> branch=<branch> voice=ultracave tools=rtk`, paths of `gaps.md`, `plan.md`, subtask files, and all answers so far. It returns a draft plan and a question list. Ask **every** question with the `question` tool; never answer one yourself. Send the answers back to the same `story-planner` session (reuse `sessionID`) until it reports zero open questions.
+Reuse the step 1-2 `subtask-planner` session when available. Give it `mode=implementation-plan`, the approved branch, and the answer records. It must produce the implementation plan from the same gaps/subtask context without re-reading Jira or linked issues. Only if the session is unavailable, launch `story-planner` once with paths of `gaps.md`, `plan.md`, subtask files, and answers. Ask **every** question once; reuse the session until it reports zero open questions. Do not launch both planners for the same story.
 
 ### 6. Confirm and save the plan (gate)
 Show Goal, Success Criteria, Out of Scope, Risk Notes, step list. Ask **Confirm / Edit / Cancel**. On Confirm save the final plan to `REPO/docs/plans/<KEY>-plan.md` (same format as the `ticket` agent: revision timestamp, `- [ ]` per step, traceability table) and mark it `Approved`. Edit: loop back to step 5 with the feedback.
@@ -286,7 +287,7 @@ Nothing is committed or pushed in steps 7-10. All work stays local on the featur
 ### 9. Checks (tests and lint run here)
 Record touched Lambda packages with `$SF state $S set --field packages=...` from the implementer report. Run `$SF checks $S run` to execute lint, type-check, tests (with coverage), and applicable `terraform fmt -check` without an agent; it records results and a before/after fingerprint. Show the compact results table. If checks fail, launch `lambda-check` only for affected packages (`<package> REPO=<REPO> voice=ultracave tools=rtk`) to apply minimal fixes, then rerun `$SF checks $S run --package <p>`; use `story-implementer mode=fix` for failures it cannot fix. Do not go on to step 10 until every check passes, unless the user explicitly accepts a failure as an open item and records it as `accepted`. An unstable fingerprint is a failure; rerun the checks. If no Lambda packages were touched, explicitly assess and run applicable non-package checks rather than treating an empty package list as a pass.
 
-### 10. Review loop (local, default 4 rounds)
+### 10. Review loop (local, default 2 rounds)
 For round `r` in `1..review-rounds` (`lite`: max 2):
 1. Round 1: launch `code-review` with `code-review 3 <touched packages> base=origin/<release> REPO=<REPO> voice=ultracave tools=rtk` (local, no-branch mode; it reviews the working tree diff against the release branch). Round 2 and later: continue the **same** `code-review` session (`sessionID`) and ask it to re-review **only the files changed by the last fixes** (list them) and to confirm the previous findings are fixed. Do not review unchanged files again.
 2. Collect bugs and errors (all High and Medium, and any Low marked bug/error/security).

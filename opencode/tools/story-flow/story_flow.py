@@ -328,7 +328,7 @@ def parse_command(raw: str) -> dict[str, Any]:
     tokens = raw.split()
     result: dict[str, Any] = {
         "key": None, "lite": False, "deep_review": False, "repo": None, "from": None,
-        "only": None, "release": None, "review_rounds": 4, "unknown": [],
+        "only": None, "release": None, "review_rounds": 2, "unknown": [],
     }
     key_text: list[str] = []
     for tok in tokens:
@@ -609,6 +609,29 @@ def load_publish_payload(data: bytes) -> dict[str, Any]:
     return payload
 
 
+def approved_file_snapshot(repo: Path, files: list[str]) -> dict[str, str]:
+    snapshot: dict[str, str] = {}
+    for file in files:
+        rel = Path(file)
+        if rel.is_absolute() or ".." in rel.parts:
+            raise CliError(f"file not allowed in commit: {file}", 4)
+        path = repo / rel
+        if path.is_symlink():
+            raise CliError(f"cannot commit symlink: {file}", 4)
+        if path.exists():
+            snapshot[file] = {"sha256": sha256_bytes(path.read_bytes()), "mode": oct(path.stat().st_mode & 0o777), "type": "file"}
+        else:
+            snapshot[file] = {"type": "missing"}
+    return snapshot
+
+
+def staged_paths(repo: Path) -> list[str]:
+    result = git(repo, "diff", "--cached", "--name-only", "-z")
+    if result.returncode != 0:
+        raise CliError("cannot inspect staged files", 4)
+    return [entry.decode("utf-8") for entry in result.stdout_bytes.split(b"\0") if entry]
+
+
 def do_commit(story: Story, state: dict[str, Any], token: str) -> dict[str, Any]:
     begin = begin_op(story, state, "publish", "commit", token)
     if begin["action"] == "skip":
@@ -623,10 +646,35 @@ def do_commit(story: Story, state: dict[str, Any], token: str) -> dict[str, Any]
     current = git(story.repo, "branch", "--show-current").stdout.strip()
     if current != branch or PROTECTED_BRANCH.match(current):
         raise CliError(f"current branch {current!r} must equal approved feature branch {branch!r}", 4)
+
+    approval_path = story.approval_dir / "publish.json"
+    approval = json.loads(approval_path.read_text(encoding="utf-8"))
+    if approval.get("branch") != branch:
+        raise CliError("approved branch does not match publish payload", 4)
+    snapshot = approval.get("file_snapshot")
+    if not isinstance(snapshot, dict):
+        raise CliError("publish approval lacks an approved file snapshot", 4)
+    for file, approved in snapshot.items():
+        path = story.repo / file
+        if approved.get("type") == "missing":
+            if path.exists():
+                raise CliError(f"approved file changed after approval: {file}", 4)
+        elif not path.is_file() or path.is_symlink():
+            raise CliError(f"approved file changed or removed after approval: {file}", 4)
+        else:
+            actual = sha256_bytes(path.read_bytes())
+            if actual != approved.get("sha256"):
+                raise CliError(f"approved file changed after approval: {file}", 4)
+
+    staged = staged_paths(story.repo)
+    unexpected = sorted(set(staged) - set(files))
+    if unexpected:
+        raise CliError("unexpected files are already staged; unstaging is required: " + ", ".join(unexpected), 4)
+
     last = git(story.repo, "log", "-1", "--format=%B")
     pending = git(story.repo, "status", "--porcelain", "--", *files).stdout.strip()
+    sha = git(story.repo, "rev-parse", "HEAD").stdout.strip()
     if last.returncode == 0 and last.stdout.strip() == message.strip() and not pending:
-        sha = git(story.repo, "rev-parse", "HEAD").stdout.strip()
         set_op(state, "publish.commit", "done", begin["sha256"], sha)
         state["commit_sha"] = sha
         return {"op": "publish.commit", "action": "adopted-existing", "ref": sha}
@@ -634,6 +682,16 @@ def do_commit(story: Story, state: dict[str, Any], token: str) -> dict[str, Any]
     if add.returncode != 0:
         set_op(state, "publish.commit", "failed", begin["sha256"])
         return {"op": "publish.commit", "action": "failed", **record_failure(state, "publish.commit", add.stderr)}
+    staged = staged_paths(story.repo)
+    unexpected = sorted(set(staged) - set(files))
+    if unexpected:
+        raise CliError("commit would include unexpected staged files: " + ", ".join(unexpected), 4)
+    for file, approved in snapshot.items():
+        result = git(story.repo, "show", f":{file}")
+        if result.returncode != 0:
+            raise CliError(f"cannot read staged approved file: {file}", 4)
+        if sha256_bytes(result.stdout_bytes) != approved.get("sha256"):
+            raise CliError(f"staged content differs from approval: {file}", 4)
     commit = git(story.repo, "commit", "-m", message, timeout=600)
     if commit.returncode != 0:
         set_op(state, "publish.commit", "failed", begin["sha256"])
@@ -656,6 +714,12 @@ def do_push(story: Story, state: dict[str, Any], token: str) -> dict[str, Any]:
     if git(story.repo, "branch", "--show-current").stdout.strip() != branch:
         raise CliError("current branch differs from the approved branch", 4)
     head = git(story.repo, "rev-parse", "HEAD").stdout.strip()
+    commit_op = state["operations"].get("publish.commit", {})
+    approved_commit = commit_op.get("ref") if commit_op.get("status") == "done" else None
+    if not approved_commit:
+        raise CliError("push requires a completed approved commit", 4)
+    if approved_commit != head:
+        raise CliError("current HEAD differs from the approved commit; refusing to push", 4)
     remote = git(story.repo, "ls-remote", "--heads", "origin", f"refs/heads/{branch}", timeout=120)
     if remote.returncode != 0:
         set_op(state, "publish.push", "failed", begin["sha256"])
@@ -1038,8 +1102,16 @@ def story_command(story: Story, state: dict[str, Any], args: argparse.Namespace)
             raise CliError("ttl must be 1-120 minutes", 2)
         stamp = now()
         token = secrets.token_hex(16)
+        _, payload_data = verify_payload(story, state, args.kind)
+        snapshot = None
+        approved_branch = None
+        if args.kind == "publish":
+            payload = load_publish_payload(payload_data)
+            snapshot = approved_file_snapshot(story.repo, payload["commit"]["files"])
+            approved_branch = payload["push"]["branch"]
         approval = {"kind": args.kind, "sha256": digest, "token": token, "created": iso(stamp),
-                    "expires": iso(stamp + dt.timedelta(minutes=args.ttl_minutes))}
+                    "expires": iso(stamp + dt.timedelta(minutes=args.ttl_minutes)),
+                    "file_snapshot": snapshot, "branch": approved_branch}
         atomic_write(story.approval_dir / f"{args.kind}.json", json.dumps(approval, indent=2).encode())
         return {"kind": args.kind, "token": token, "expires": approval["expires"]}, 0, False
     if cmd == "op":

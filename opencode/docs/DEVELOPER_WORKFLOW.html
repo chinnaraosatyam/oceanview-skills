@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Story Flow Developer Onboarding</title>
+  <style>
+    :root { --blue:#0052cc; --ink:#172b4d; --muted:#5e6c84; --line:#dfe1e6; --paper:#f4f5f7; --yellow:#fff7d6; }
+    body { margin:0; font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--paper); }
+    main { max-width:980px; margin:24px auto; padding:32px 40px; background:white; border-radius:12px; box-shadow:0 8px 24px rgba(9,30,66,.12); }
+    h1,h2,h3 { color:#091e42; line-height:1.2; }
+    h1 { border-bottom:3px solid var(--blue); padding-bottom:12px; }
+    h2 { margin-top:36px; border-bottom:1px solid var(--line); padding-bottom:8px; }
+    code { background:#f1f2f4; border-radius:4px; padding:2px 5px; }
+    pre { background:#091e42; color:white; padding:16px; border-radius:8px; overflow:auto; }
+    pre code { background:transparent; color:inherit; }
+    table { width:100%; border-collapse:collapse; margin:16px 0; }
+    th,td { border:1px solid var(--line); padding:9px 10px; text-align:left; vertical-align:top; }
+    th { background:#f4f5f7; }
+    .gate { display:inline-block; background:var(--yellow); border:1px solid #ffab00; border-radius:6px; padding:2px 7px; }
+    .nav { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px; }
+    .nav a { color:white; background:var(--blue); border-radius:6px; padding:7px 10px; text-decoration:none; }
+  </style>
+</head>
+<body>
+<main>
+  <div class="nav">
+    <a href="story-workflow.html">Workflow guide</a>
+    <a href="TEAM_SETUP.html">Team setup</a>
+  </div>
+
+  <h1>Story Flow Developer Onboarding</h1>
+  <p>This guide explains how a newly joined developer runs the OceanView Story Flow workflow from prerequisites through publishing a Jira story.</p>
+
+  <h2>Prerequisites</h2>
+  <ul>
+    <li><b>OpenCode</b> — runs agents and slash commands.</li>
+    <li><b>Git</b> — manages branches and publishing.</li>
+    <li><b>Python 3</b> — runs <code>story_flow.py</code>.</li>
+    <li><b>Task</b> — runs lint, type-check, test, and formatting tasks.</li>
+    <li><b>Terraform</b> — runs applicable formatting checks.</li>
+    <li><b>RTK</b> — recommended shell-output compression.</li>
+    <li><b>Graphify</b> — optional local code graph.</li>
+    <li><b>uv or pipx</b> — optional Graphify installation.</li>
+  </ul>
+  <p>You also need repository, Jira, branch, and draft-PR permissions plus GitHub and Atlassian credentials.</p>
+
+  <h2>Authentication and installation</h2>
+  <p><b>Where to run setup commands:</b> run them in a local terminal, not in the OpenCode chat prompt. Change to the repository root first:</p>
+  <pre><code>cd /absolute/path/to/oceanview_amazonconnect
+cd ~/projects/oceanview_amazonconnect   # example
+git rev-parse --show-toplevel</code></pre>
+  <p>The printed root must end in <code>oceanview_amazonconnect</code>. Do not run the installer from <code>oceanview-skills</code> unless maintaining the toolkit itself.</p>
+  <p>Open OpenCode in <code>oceanview_amazonconnect</code>, run <code>/mcps</code>, and sign in to <code>atlassian</code> and <code>github</code>. Set <code>GITHUB_PERSONAL_ACCESS_TOKEN</code> in your shell.</p>
+  <pre><code>curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh | bash -s -- --check</code></pre>
+  <p>Typical sequence:</p>
+  <pre><code>cd ~/projects/oceanview_amazonconnect
+git status --short
+curl -fsSL https://raw.githubusercontent.com/chinnaraosatyam/oceanview-skills/main/install.sh | bash
+export GITHUB_PERSONAL_ACCESS_TOKEN="your-token"
+opencode</code></pre>
+  <p>After <code>opencode</code> starts, run slash commands in the OpenCode chat prompt:</p>
+  <pre><code>/mcps
+/story OCEAN-1234</code></pre>
+
+  <h2>Start a story</h2>
+  <pre><code>cd /path/to/oceanview_amazonconnect
+opencode</code></pre>
+  <pre><code>/story OCEAN-1234</code></pre>
+  <p>Optional: <code>lite</code>, <code>deep-review</code>, <code>review-rounds=2</code>, <code>release=v9</code>, or <code>REPO=/path/to/oceanview_amazonconnect</code>. <code>lite</code> skips gap/subtask steps and caps the review loop at two rounds.</p>
+
+  <h2>The 13 workflow steps</h2>
+  <table>
+    <tr><th>#</th><th>Step</th><th>What it does</th></tr>
+    <tr><td>1</td><td>Identify gaps</td><td>Find missing requirements, risks, assumptions, and open questions.</td></tr>
+    <tr><td>2</td><td>Plan subtasks</td><td>Split the story into ordered deliverables with acceptance criteria and dependencies.</td></tr>
+    <tr><td>3</td><td>Create Jira subtasks</td><td><span class="gate">Approval required</span> Creates exact approved subtasks and Blocks links.</td></tr>
+    <tr><td>4</td><td>Create feature branch</td><td>Creates a numeric latest-release-based <code>feature/&lt;KEY&gt;-&lt;name&gt;</code> branch.</td></tr>
+    <tr><td>5</td><td>Create implementation plan</td><td>References existing patterns and asks every unanswered technical question.</td></tr>
+    <tr><td>6</td><td>Confirm plan</td><td><span class="gate">Approval required</span> Confirms goal, scope, risks, and implementation steps.</td></tr>
+    <tr><td>7</td><td>Implement</td><td>Changes source/tests only within the approved plan; never commits or pushes.</td></tr>
+    <tr><td>8</td><td>Optional deep review</td><td>Runs only with <code>deep-review</code>; otherwise round 1 of step 10 is the full review.</td></tr>
+    <tr><td>9</td><td>Scripted checks</td><td>Runs lint, type-check, tests, coverage, and applicable Terraform format checks without AI.</td></tr>
+    <tr><td>10</td><td>Review loop</td><td>Two rounds by default. Sonnet fixes concrete findings; Opus escalates after repeated failure.</td></tr>
+    <tr><td>11</td><td>Final checks and publish</td><td><span class="gate">Approval required</span> Shows exact commit/PR payload, then commits and pushes safely.</td></tr>
+    <tr><td>12</td><td>Post Jira comment</td><td><span class="gate">Approval required</span> Posts the PR, branch, subtasks, checks, reviews, and open items.</td></tr>
+    <tr><td>13</td><td>Wrap up</td><td>Generates the final report and leaves the state and open items documented.</td></tr>
+  </table>
+
+  <h2>Optional phase commands</h2>
+  <pre><code>/story-plan OCEAN-1234  # steps 1-6
+/story-build OCEAN-1234 # steps 7-10
+/story-ship OCEAN-1234  # steps 11-13</code></pre>
+  <p>Use separate sessions only for large stories or interrupted work. `/story` remains the simplest default.</p>
+
+  <h2>State and safety</h2>
+  <p>Canonical state is in <code>docs/&lt;KEY&gt;/workflow-state.json</code>. Do not edit it manually. Payloads, approvals, and logs live under the same ignored story folder.</p>
+  <ul>
+    <li>No force-push, amend, rebase, merge, or reset.</li>
+    <li>No unrelated staged files in publish commits.</li>
+    <li>No test weakening to make checks pass.</li>
+    <li>No Jira issue editing or assignment outside approved operations.</li>
+    <li>No publish until final checks pass or a failure is explicitly accepted.</li>
+  </ul>
+
+  <h2>Troubleshooting</h2>
+  <ul>
+    <li><b>Repository not found:</b> set <code>REPO=/absolute/path/to/oceanview_amazonconnect</code>.</li>
+    <li><b>Jira not authenticated:</b> run <code>/mcps</code>, select <code>atlassian</code>, sign in, retry.</li>
+    <li><b>GitHub unavailable:</b> verify <code>GITHUB_PERSONAL_ACCESS_TOKEN</code> and the GitHub MCP server.</li>
+    <li><b>Push denied:</b> check the approved branch, HEAD, staged files, remote divergence, and protection rules.</li>
+    <li><b>RTK missing:</b> workflow falls back to plain Git/shell commands.</li>
+    <li><b>Graphify missing:</b> workflow falls back to normal grep and repository search.</li>
+  </ul>
+
+  <h2>Recommended daily flow</h2>
+  <ol>
+    <li>Pull and start OpenCode in <code>oceanview_amazonconnect</code>.</li>
+    <li>Confirm Atlassian/GitHub authentication.</li>
+    <li>Start <code>/story OCEAN-1234</code>.</li>
+    <li>Answer all gaps and planning questions.</li>
+    <li>Approve the implementation plan.</li>
+    <li>Review implementation and scripted-check results.</li>
+    <li>Approve publish only after final checks pass.</li>
+    <li>Approve the Jira comment and verify the draft PR.</li>
+  </ol>
+</main>
+</body>
+</html>

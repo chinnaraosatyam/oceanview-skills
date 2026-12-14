@@ -1,0 +1,42 @@
+name: Story Flow CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  helper-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Run Story Flow and config tests
+        run: python3 -m unittest discover -s opencode/tools/story-flow/tests -v
+
+  config-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: bash -n install.sh opencode/install.sh
+      - name: Zone and cache artefacts
+        run: |
+          if git ls-files '*:Zone.Identifier' '*__pycache__*' '*.pyc' | grep -q .; then
+            echo 'Generated artefacts are tracked' >&2
+            exit 1
+          fi
+      - name: Permission safety patterns
+        run: |
+          if grep -R "git push \*-f\*" opencode/agents; then
+            echo 'Broad -f push permission pattern found' >&2
+            exit 1
+          fi
+          if sed -n '/atlassian_executeWrite/,/effect:/p' opencode/agents/story-jira.md | grep -q 'effect: allow'; then
+            echo 'Broad Jira executeWrite permission found' >&2
+            exit 1
+          fi

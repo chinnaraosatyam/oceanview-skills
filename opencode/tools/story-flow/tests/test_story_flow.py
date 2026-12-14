@@ -46,6 +46,10 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(r["release"], "v7")
         self.assertEqual(r["review_rounds"], 2)
 
+    def test_parse_defaults_to_two_review_rounds(self) -> None:
+        r = sf.parse_command("/story OCEAN-1234")
+        self.assertEqual(r["review_rounds"], 2)
+
     def test_parse_url(self) -> None:
         self.assertEqual(sf.parse_command("https://otto-eg.atlassian.net/browse/OCEAN-77")["key"], "OCEAN-77")
 
@@ -352,6 +356,22 @@ class StoryTests(unittest.TestCase):
         sh(self.repo, "git", "commit", "-q", "-am", f"{KEY}: demo change")
         _, r = cli("publish", *self.base, "commit", "--token", token)
         self.assertEqual(r["action"], "adopted-existing")
+
+    def test_commit_rejects_unrelated_already_staged_file(self) -> None:
+        _, token = self._approved_publish()
+        unrelated = self.repo / "lambdas/packages/demo/src/other.py"
+        unrelated.write_text("x = 99\n")
+        sh(self.repo, "git", "add", "lambdas/packages/demo/src/other.py")
+        code, r = cli("publish", *self.base, "commit", "--token", token)
+        self.assertEqual(code, 4)
+        self.assertIn("unexpected files", r["error"])
+
+    def test_commit_rejects_file_changed_after_approval(self) -> None:
+        _, token = self._approved_publish()
+        (self.repo / "lambdas/packages/demo/src/app.py").write_text("x = 6\n")
+        code, r = cli("publish", *self.base, "commit", "--token", token)
+        self.assertEqual(code, 4)
+        self.assertIn("changed after approval", r["error"])
 
     def test_commit_refuses_story_dir_and_wrong_branch(self) -> None:
         cli("init", *self.base)

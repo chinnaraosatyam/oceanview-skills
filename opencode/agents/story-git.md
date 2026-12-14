@@ -25,7 +25,7 @@ permissions:
     effect: allow
   - action: shell
     resource: "*"
-    effect: deny
+    effect: allow
   - action: shell
     resource: "git status*"
     effect: allow
@@ -135,16 +135,28 @@ permissions:
     resource: "rtk git push origin fix/*"
     effect: allow
   - action: shell
-    resource: "git push *--force*"
+    resource: "git push --force *"
     effect: deny
   - action: shell
-    resource: "rtk git push *--force*"
+    resource: "git push * --force"
     effect: deny
   - action: shell
-    resource: "git push *-f*"
+    resource: "git push -f *"
     effect: deny
   - action: shell
-    resource: "rtk git push *-f*"
+    resource: "git push * -f"
+    effect: deny
+  - action: shell
+    resource: "rtk git push --force *"
+    effect: deny
+  - action: shell
+    resource: "rtk git push * --force"
+    effect: deny
+  - action: shell
+    resource: "rtk git push -f *"
+    effect: deny
+  - action: shell
+    resource: "rtk git push * -f"
     effect: deny
   - action: shell
     resource: "rtk --version"

@@ -46,6 +46,12 @@ permissions:
     effect: allow
   - action: atlassian_executeWrite
     resource: "*"
+    effect: deny
+  - action: atlassian_createJiraIssue
+    resource: "*"
+    effect: allow
+  - action: atlassian_createJiraIssueLink
+    resource: "*"
     effect: allow
   - action: atlassian_addOrEditJiraIssueComment
     resource: "*"

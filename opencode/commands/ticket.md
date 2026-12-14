@@ -1,5 +1,5 @@
 ---
-description: "Jira ticket workflow: /ticket <plan|implement|check|review|status|run> <TICKET_ID> [--level n] [--step n] [--no-branch] [--dry-run]"
+description: "DEPRECATED legacy Jira ticket workflow. Use /story-plan, /story-build, and /story-ship instead."
 agent: ticket
 ---
 ticket $ARGUMENTS

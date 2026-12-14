@@ -27,13 +27,16 @@ command -v opencode >/dev/null 2>&1 || {
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-echo "[kit] Downloading $KIT_REPO@$KIT_REF"
-curl -fsSL "https://codeload.github.com/$KIT_REPO/tar.gz/$KIT_REF" | tar -xz -C "$TMP"
+echo "[kit] Resolving $KIT_REPO@$KIT_REF"
+SHA="$(curl -fsSL "https://api.github.com/repos/$KIT_REPO/commits/$KIT_REF" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])' 2>/dev/null)" || {
+  echo "[fail] Cannot resolve immutable commit for $KIT_REPO@$KIT_REF" >&2; exit 1;
+}
+echo "[kit] Downloading $KIT_REPO@$SHA"
+curl -fsSL "https://codeload.github.com/$KIT_REPO/tar.gz/$SHA" | tar -xz -C "$TMP"
 KIT_DIR="$(find "$TMP" -mindepth 2 -maxdepth 2 -type d -name opencode | head -n1)"
 [[ -n "$KIT_DIR" && -f "$KIT_DIR/install.sh" ]] || { echo "[fail] opencode/install.sh not found in download" >&2; exit 1; }
 
-SHA="$(curl -fsSL "https://api.github.com/repos/$KIT_REPO/commits/$KIT_REF" 2>/dev/null | sed -n 's/^  "sha": "\([0-9a-f]\{7\}\).*/\1/p' | head -n1 || true)"
-export KIT_VERSION="${KIT_REF}${SHA:+@$SHA}"
+export KIT_VERSION="${KIT_REF}@${SHA}"
 export KIT_SOURCE="https://github.com/$KIT_REPO"
 
 bash "$KIT_DIR/install.sh" "${ARGS[@]}"

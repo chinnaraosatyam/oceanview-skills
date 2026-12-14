@@ -19,7 +19,7 @@ NO_GRAPHIFY=0
 GRAPHIFY_PKG="graphifyy[terraform]"   # official PyPI package (double y); terraform extra for .tf files
 
 AGENTS=(story-flow story-jira story-git story-planner story-implementer subtask-planner code-review lambda-check ticket jira-subtask-writer)
-COMMANDS=(story ultracave ticket plan-ticket implement-ticket check code-review)
+COMMANDS=(story story-plan story-build story-ship ultracave ticket plan-ticket implement-ticket check code-review)
 SKILLS=(ultracave caveman rtk oceanview-repo-rules c4-diagrams jira graphify)
 TOOLS=(story-flow)   # deterministic helper CLIs, installed to <base>/tools/<name>
 
@@ -46,7 +46,7 @@ done
 check_prereqs() {
   info "Checking prerequisites"
   local missing=0
-  for bin in opencode git task terraform python3; do
+  for bin in opencode git task terraform python3 rtk; do
     if command -v "$bin" >/dev/null 2>&1; then ok "$bin found"; else warn "$bin not found"; missing=1; fi
   done
   [[ $missing -eq 0 ]] || warn "Install the missing tools before running /story (see docs/TEAM_SETUP.md)."
@@ -122,7 +122,7 @@ install_into() { # base dir
   ok "Copied ${#AGENTS[@]} agents, ${#COMMANDS[@]} commands, ${#SKILLS[@]} skills, ${#TOOLS[@]} tools, docs"
 }
 
-has_mcp() { opencode mcp list 2>/dev/null | grep -qE "^\s*\S+\s+$1\b"; }
+has_mcp() { opencode mcp list 2>/dev/null | grep -qw "$1"; }
 
 setup_mcp_global() {
   info "Configuring MCP servers (global)"
@@ -138,7 +138,13 @@ setup_mcp_global() {
 write_repo_config() { # repo/.opencode
   local cfg="$1/opencode.jsonc"
   if [[ -f "$cfg" || -f "$1/opencode.json" ]]; then
-    warn "$cfg exists; not changed. Make sure it defines MCP servers named 'atlassian' and 'github'."
+    local existing="$1/opencode.jsonc"
+    [[ -f "$existing" ]] || existing="$1/opencode.json"
+    if grep -q 'atlassian' "$existing" && grep -q 'github' "$existing"; then
+      ok "$existing already defines atlassian and github"
+    else
+      die "$existing exists but is missing atlassian/github MCP configuration"
+    fi
     return
   fi
   cat > "$cfg" <<'JSON'
