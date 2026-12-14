@@ -73,7 +73,7 @@ The graph can take time to build. Code-only extraction runs locally without a mo
 2. Run `/mcps`, select `atlassian`, and sign in in the browser.
 3. Check that `opencode mcp list` shows `✓ atlassian connected`.
 
-**GitHub (draft PRs).**
+**GitHub (draft PRs).** The current workflow uses GitHub MCP for PR creation. The proposed `gh`-based helper is not implemented, so installing `gh` is not a replacement for MCP configuration.
 1. Create a fine-grained PAT at GitHub → Settings → Developer settings → Personal access tokens. Give it access to `otto-ec/oceanview_amazonconnect` with **Contents: Read and write** and **Pull requests: Read and write**. If the organisation uses SAML SSO, authorise the token for `otto-ec`.
 2. Add it to your shell profile (`~/.bashrc` or `~/.zshrc`). Do not commit it:
    ```bash
@@ -124,4 +124,4 @@ OpenCode reloads agents, commands, and skills automatically when the files chang
 | Commands | `/story`, `/ultracave`, `/ticket`, `/plan-ticket`, `/implement-ticket`, `/check`, `/code-review` |
 | Skills | `ultracave`, `caveman`, `rtk`, `oceanview-repo-rules`, `c4-diagrams`, `jira`, `graphify` |
 | Tools | `story-flow` (`story_flow.py`); the `graphify` CLI via `uv`/`pipx` (optional) |
-| Docs | `story-workflow.md`, `story-workflow.html`, `TEAM_SETUP.md` |
+| Docs | `story-workflow.md`, `story-workflow.html`, `DEVELOPER_WORKFLOW.md`, `DEVELOPER_WORKFLOW.html`, `TEAM_SETUP.md` |

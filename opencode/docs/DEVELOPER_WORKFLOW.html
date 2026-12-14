@@ -75,24 +75,24 @@ opencode</code></pre>
     <tr><th>#</th><th>Step</th><th>What it does</th></tr>
     <tr><td>1</td><td>Identify gaps</td><td>Find missing requirements, risks, assumptions, and open questions.</td></tr>
     <tr><td>2</td><td>Plan subtasks</td><td>Split the story into ordered deliverables with acceptance criteria and dependencies.</td></tr>
-    <tr><td>3</td><td>Create Jira subtasks</td><td><span class="gate">Approval required</span> Creates exact approved subtasks and Blocks links.</td></tr>
-    <tr><td>4</td><td>Create feature branch</td><td>Creates a numeric latest-release-based <code>feature/&lt;KEY&gt;-&lt;name&gt;</code> branch.</td></tr>
+    <tr><td>3</td><td>Create Jira subtasks</td><td><span class="gate">Approval required</span> <code>story-jira</code> creates approved subtasks and Blocks links through Atlassian MCP.</td></tr>
+    <tr><td>4</td><td>Create feature branch</td><td><code>story_flow.py create-branch</code> creates a feature branch from the requested or latest numeric release; it stops on a dirty worktree or duplicate.</td></tr>
     <tr><td>5</td><td>Create implementation plan</td><td>References existing patterns and asks every unanswered technical question.</td></tr>
     <tr><td>6</td><td>Confirm plan</td><td><span class="gate">Approval required</span> Confirms goal, scope, risks, and implementation steps.</td></tr>
     <tr><td>7</td><td>Implement</td><td>Changes source/tests only within the approved plan; never commits or pushes.</td></tr>
     <tr><td>8</td><td>Optional deep review</td><td>Runs only with <code>deep-review</code>; otherwise round 1 of step 10 is the full review.</td></tr>
     <tr><td>9</td><td>Scripted checks</td><td>Runs lint, type-check, tests, coverage, and applicable Terraform format checks without AI.</td></tr>
     <tr><td>10</td><td>Review loop</td><td>Two rounds by default. Sonnet fixes concrete findings; Opus escalates after repeated failure.</td></tr>
-    <tr><td>11</td><td>Final checks and publish</td><td><span class="gate">Approval required</span> Shows exact commit/PR payload, then commits and pushes safely.</td></tr>
-    <tr><td>12</td><td>Post Jira comment</td><td><span class="gate">Approval required</span> Posts the PR, branch, subtasks, checks, reviews, and open items.</td></tr>
-    <tr><td>13</td><td>Wrap up</td><td>Generates the final report and leaves the state and open items documented.</td></tr>
+    <tr><td>11</td><td>Final checks and publish</td><td><span class="gate">Approval required</span> The helper commits and pushes; <code>story-git</code> creates the draft PR via GitHub MCP.</td></tr>
+    <tr><td>12</td><td>Post Jira comment</td><td><span class="gate">Approval required</span> The helper drafts the exact comment; <code>story-jira</code> posts the approved text via Atlassian MCP.</td></tr>
+    <tr><td>13</td><td>Wrap up</td><td><code>story_flow.py finish --write</code> prints Markdown and saves <code>docs/&lt;KEY&gt;/final.md</code>.</td></tr>
   </table>
 
   <h2>Optional phase commands</h2>
   <pre><code>/story-plan OCEAN-1234  # steps 1-6
 /story-build OCEAN-1234 # steps 7-10
 /story-ship OCEAN-1234  # steps 11-13</code></pre>
-  <p>Use separate sessions only for large stories or interrupted work. `/story` remains the simplest default.</p>
+  <p>Use separate sessions only for large stories or interrupted work. <code>/story</code> remains the simplest default. <code>/story-ship</code> is an OpenCode phase command; a <code>story_flow.py ship</code> or <code>gh pr create</code> replacement is not implemented.</p>
 
   <h2>State and safety</h2>
   <p>Canonical state is in <code>docs/&lt;KEY&gt;/workflow-state.json</code>. Do not edit it manually. Payloads, approvals, and logs live under the same ignored story folder.</p>

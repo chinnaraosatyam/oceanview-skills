@@ -21,6 +21,24 @@ class ToolkitConfigTests(unittest.TestCase):
         self.assertNotIn("resource: lambda-check", text)
         self.assertIn("`$SF checks $S needed`", text)
 
+    def test_story_branch_uses_helper(self) -> None:
+        text = (ROOT / "opencode" / "agents" / "story-flow.md").read_text()
+        step = text.split("### 4. Create feature branch", 1)[1].split("### 5.", 1)[0]
+        self.assertIn("$SF create-branch", step)
+        self.assertNotIn("action=branch", step)
+
+    def test_story_wrapup_uses_finish(self) -> None:
+        text = (ROOT / "opencode" / "agents" / "story-flow.md").read_text()
+        step = text.split("### 13. Wrap-up report", 1)[1].split("## Final output", 1)[0]
+        self.assertIn("$SF finish $S --write", step)
+        self.assertNotIn("--kind final", step)
+
+    def test_story_comment_uses_deterministic_draft(self) -> None:
+        text = (ROOT / "opencode" / "agents" / "story-flow.md").read_text()
+        step = text.split("### 12. Comment on the story", 1)[1].split("## Token budget", 1)[0]
+        self.assertIn("$SF jira-comment-draft $S", step)
+        self.assertIn("$SF approve", step)
+
     def test_story_git_blocks_force_push_flags(self) -> None:
         text = (ROOT / "opencode" / "agents" / "story-git.md").read_text()
         self.assertIn("resource: \"git push -f *\"", text)

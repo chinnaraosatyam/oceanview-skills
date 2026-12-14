@@ -119,6 +119,71 @@ class StoryTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp)
 
+    def prepare_releases(self) -> None:
+        sh(self.repo, "git", "push", "-q", "origin", "HEAD:refs/heads/release/v9")
+        sh(self.repo, "git", "push", "-q", "origin", "HEAD:refs/heads/release/v10")
+        cli("init", *self.base)
+
+    def test_create_branch_selects_numeric_latest_and_records_state(self) -> None:
+        self.prepare_releases()
+        code, result = cli("create-branch", *self.base, "--summary", "Add callback option")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["branch"], "feature/OCEAN-1234-add-callback-option")
+        self.assertEqual(result["base"], "release/v10")
+        self.assertEqual(result["base_sha"], sh(self.repo, "git", "rev-parse", "origin/release/v10"))
+        self.assertEqual(sh(self.repo, "git", "branch", "--show-current"), result["branch"])
+        state = json.loads((self.repo / "docs" / KEY / "workflow-state.json").read_text())
+        self.assertEqual(state["feature_branch"], result["branch"])
+        self.assertEqual(state["release"], "v10")
+
+    def test_create_branch_explicit_release(self) -> None:
+        self.prepare_releases()
+        code, result = cli("create-branch", *self.base, "--summary", "Add callback", "--release", "v9")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(result["base"], "release/v9")
+
+    def test_create_branch_rejects_dirty_tree(self) -> None:
+        self.prepare_releases()
+        (self.repo / "lambdas/packages/demo/src/app.py").write_text("changed\n")
+        before = sh(self.repo, "git", "branch", "--show-current")
+        code, result = cli("create-branch", *self.base, "--summary", "Add callback")
+        self.assertEqual(code, 3, result)
+        self.assertEqual(sh(self.repo, "git", "branch", "--show-current"), before)
+        self.assertEqual((self.repo / "lambdas/packages/demo/src/app.py").read_text(), "changed\n")
+
+    def test_create_branch_rejects_local_or_remote_duplicate(self) -> None:
+        self.prepare_releases()
+        branch = "feature/OCEAN-1234-add-callback"
+        sh(self.repo, "git", "branch", branch)
+        code, result = cli("create-branch", *self.base, "--summary", "Add callback")
+        self.assertEqual(code, 3, result)
+        self.assertTrue(result["local"])
+        sh(self.repo, "git", "push", "-q", "origin", f"{branch}:refs/heads/{branch}")
+        sh(self.repo, "git", "branch", "-D", branch)
+        code, result = cli("create-branch", *self.base, "--summary", "Add callback")
+        self.assertEqual(code, 3, result)
+        self.assertTrue(result["remote"])
+
+    def test_create_branch_rejects_missing_release_and_bad_summary(self) -> None:
+        self.prepare_releases()
+        code, _ = cli("create-branch", *self.base, "--summary", "Add callback", "--release", "v11")
+        self.assertEqual(code, 3)
+        code, _ = cli("create-branch", *self.base, "--summary", "the and")
+        self.assertEqual(code, 3)
+
+    def test_create_branch_rejects_no_release_branches(self) -> None:
+        cli("init", *self.base)
+        code, result = cli("create-branch", *self.base, "--summary", "Add callback")
+        self.assertEqual(code, 3, result)
+        self.assertIn("no release", result["error"])
+
+    def test_create_branch_rejects_detached_head(self) -> None:
+        self.prepare_releases()
+        sh(self.repo, "git", "switch", "--detach")
+        code, result = cli("create-branch", *self.base, "--summary", "Add callback")
+        self.assertEqual(code, 4, result)
+        self.assertIn("detached HEAD", result["error"])
+
     def test_init_creates_gitignore_state_and_log(self) -> None:
         code, r = cli("init", *self.base, "--lite")
         self.assertEqual(code, 0)
@@ -396,6 +461,21 @@ class StoryTests(unittest.TestCase):
         self.assertEqual(state["pr_url"], "https://github.com/o/n/pull/1")
         self.assertEqual(cli("op", *self.base, "begin", "--kind", "publish", "--op", "pr", "--token", token)[1]["action"], "skip")
 
+    def test_commit_checks_staged_content_as_exact_bytes(self) -> None:
+        cli("init", *self.base)
+        content = b"\x00\xff\xfe\r\n"
+        path = self.repo / "lambdas/packages/demo/src/binary.dat"
+        path.write_bytes(content)
+        payload = json.dumps({"commit": {"message": "binary", "files": ["lambdas/packages/demo/src/binary.dat"]},
+                              "push": {"branch": "feature/OCEAN-1234-demo"}}).encode()
+        _, saved = cli("payload", *self.base, "save", "--kind", "publish", stdin=payload)
+        _, approval = cli("approve", *self.base, "--kind", "publish", "--sha256", saved["sha256"])
+        code, result = cli("publish", *self.base, "commit", "--token", approval["token"])
+        self.assertEqual(code, 0, result)
+        committed = subprocess.run(["git", "show", "HEAD:lambdas/packages/demo/src/binary.dat"],
+                                   cwd=self.repo, check=True, capture_output=True).stdout
+        self.assertEqual(committed, content)
+
     def test_commit_adopts_existing_commit_after_partial_run(self) -> None:
         _, token = self._approved_publish()
         sh(self.repo, "git", "commit", "-q", "-am", f"{KEY}: demo change")
@@ -482,6 +562,64 @@ class StoryTests(unittest.TestCase):
         self.assertIn("| 1 | 1/2/0 | 3 | pass | — |", r["markdown"])
         self.assertIn(f"/story {KEY} from=1", r["markdown"])
         self.assertTrue((self.repo / "docs" / KEY / "handoff.md").exists())
+
+    def test_finish_prints_final_markdown_and_optionally_saves_it(self) -> None:
+        cli("init", *self.base)
+        cli("state", *self.base, "add-review", "--round", "1", "--findings", "1/2/0", "--fixed", "3", "--checks", "pass")
+        cli("state", *self.base, "add-open-item", "--text", "Follow-up X")
+        _, report = cli("report", *self.base, "--kind", "final")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = sf.main(["finish", *self.base, "--write"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue(), report["markdown"])
+        self.assertIn("| 1 | 1/2/0 | 3 | pass | — |", out.getvalue())
+        self.assertIn("Follow-up X", out.getvalue())
+        self.assertEqual((self.repo / "docs" / KEY / "final.md").read_text(), out.getvalue())
+
+    def test_finish_without_write_and_missing_state(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = sf.main(["finish", *self.base])
+        self.assertEqual(code, 2)
+        self.assertIn("not initialised", json.loads(out.getvalue())["error"])
+        cli("init", *self.base)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = sf.main(["finish", *self.base])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.getvalue().startswith(f"# Story Flow report: {KEY}\n"))
+        self.assertFalse((self.repo / "docs" / KEY / "final.md").exists())
+
+    def test_jira_comment_draft_saves_exact_text_and_resets_changed_approval(self) -> None:
+        cli("init", *self.base)
+        cli("state", *self.base, "set", "--field", "pr_url=https://github.com/o/n/pull/42",
+            "--field", "feature_branch=feature/OCEAN-1234-demo")
+        cli("checks", *self.base, "record", "--package", "demo", "--result", "accepted")
+        cli("state", *self.base, "add-review", "--round", "1", "--findings", "1/2/0", "--fixed", "3", "--checks", "pass")
+        cli("state", *self.base, "add-open-item", "--text", "Follow-up X")
+        code, result = cli("jira-comment-draft", *self.base)
+        self.assertEqual(code, 0, result)
+        body = result["body"]
+        self.assertIn("PR: https://github.com/o/n/pull/42", body)
+        self.assertIn("demo: accepted", body)
+        self.assertIn("Round 1: findings 1/2/0", body)
+        self.assertIn("Follow-up X", body)
+        self.assertEqual(Path(result["path"]).read_bytes(), body.encode("utf-8"))
+        self.assertEqual(result["sha256"], sf.sha256_bytes(body.encode("utf-8")))
+        _, approval = cli("approve", *self.base, "--kind", "jira-comment", "--sha256", result["sha256"])
+        self.assertTrue(approval["token"])
+        cli("state", *self.base, "add-open-item", "--text", "New follow-up")
+        _, changed = cli("jira-comment-draft", *self.base)
+        self.assertTrue(changed["approval_reset"])
+        self.assertFalse((self.repo / "docs" / KEY / "approvals" / "jira-comment.json").exists())
+
+    def test_jira_comment_draft_requires_recorded_pr(self) -> None:
+        cli("init", *self.base)
+        code, result = cli("jira-comment-draft", *self.base)
+        self.assertEqual(code, 3)
+        self.assertIn("PR URL", result["error"])
+        self.assertFalse((self.repo / "docs" / KEY / "payloads" / "jira-comment.payload").exists())
 
     def test_log_excludes_tokens(self) -> None:
         _, token = self._approved_publish()

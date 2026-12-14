@@ -1,12 +1,14 @@
 # story-flow helper CLI
 
-`story_flow.py` is the deterministic, AI-free half of the `/story` workflow. The
-`story-flow` agent calls it for every mechanical step and keeps the model only
-for planning, questions, implementation, and reviews. Python 3.11+ standard
-library only; no network calls except read-only GitHub REST GETs
-(`GITHUB_PERSONAL_ACCESS_TOKEN`) and the `git`/`acli` binaries.
+`story_flow.py` is the deterministic helper for the `/story` workflow. The
+`story-flow` agent calls it for checks, state, approvals, Git operations, comment
+drafting, and reports. The current workflow still uses agents for planning,
+implementation, reviews, and some external writes. It uses Python 3.11+ standard
+library only, with read-only GitHub REST GETs (`GITHUB_PERSONAL_ACCESS_TOKEN`)
+and the `git`/`acli` binaries.
 
-Every command prints one JSON object. Exit codes: `0` ok, `1` operation failed
+Commands print one JSON object, except that successful `finish` prints Markdown
+directly. Errors from `finish` still print JSON. Exit codes: `0` ok, `1` operation failed
 (see `class`, `retry_allowed`), `2` usage or validation error, `3` the user must
 decide (ask with the `question` tool), `4` blocked by a safety rule.
 
@@ -33,7 +35,7 @@ backed up as `*.bak.<timestamp>`). The agent looks for the CLI in
 | `payloads/<kind>.payload` | Exact bytes shown to the user at a gate (`subtasks`, `publish`, `jira-comment`) |
 | `approvals/<kind>.json` | Approval token bound to the payload SHA-256, expires after 30 min |
 | `execution-log.jsonl` | One line per CLI call (tokens are never logged) |
-| `handoff.md` / `final.md` | Reports from `report --write` |
+| `handoff.md` / `final.md` | Reports saved by `report --write` or `finish --write` |
 
 If `workflow-state.md` exists without `workflow-state.json`, `init` stops rather
 than overwriting the existing Markdown. Preserve the old state and decide how to
@@ -48,6 +50,7 @@ $SF parse /story OCEAN -1234 lite from=5       # normalised command
 $SF resolve-repo [--repo PATH]                 # repo + OWNER/NAME (exit 3: ask)
 $SF branch-name --key OCEAN-1234 --summary "Add callback option to the queue flow"
 $SF init $S [--lite]                           # story dir, .gitignore, state
+$SF create-branch $S --summary "Add callback option" [--release v9]  # fetch, check, create, record
 $SF next $S [--from N|--only N] [--deep-review]
 $SF state $S set-step --step 4 --status done --model <m> --output <link>
 $SF state $S set --field feature_branch=... --field packages=a,b --field session.planner=ses_...
@@ -67,9 +70,21 @@ $SF payload $S save --kind publish --file <file>   # prints sha256
 $SF approve $S --kind publish --sha256 <hash shown at the gate>   # prints token
 $SF publish $S commit --token <t>; $SF publish $S push --token <t>
 $SF op $S begin|done|fail --kind publish --op pr --token <t> [--ref URL] [--error MSG]
+$SF jira-comment-draft $S                     # render and save exact text for the approval gate
 $SF jira-comment-acli $S --token <t>          # approved fallback only
-$SF report $S --kind handoff|final [--write]
+$SF report $S --kind handoff|final [--write]  # JSON containing Markdown
+$SF finish $S [--write]                       # final Markdown on stdout
 ```
+
+### Feature branch creation
+
+`create-branch` requires an initialized story and a clean working tree. It fetches
+and prunes origin's tracking refs, chooses the highest numeric `release/vN` (or
+the requested `--release`), checks local and remote branch duplicates, and
+creates a non-tracking feature branch. It records branch, base, and release in
+the story state. A dirty tree, missing release, or duplicate requires a user
+decision; it never switches to an existing branch. If interrupted after Git
+creates the branch but before state is saved, inspect both before continuing.
 
 ### Automated package checks
 
@@ -97,6 +112,16 @@ open item and is never reused as a pass. Existing fingerprints are invalidated
 by this version. For external checks, capture `fingerprint` immediately before
 the check and provide its value as `--before`; if files change, rerun.
 
+### Jira comment draft
+
+`jira-comment-draft` requires a recorded PR URL and renders the comment from the
+canonical JSON state, including the recorded branch, subtask operation reference,
+checks, reviews, and open items. It saves the exact text as the `jira-comment`
+payload and returns the body and SHA-256 for the user to review. It does not
+post to Jira. Replacing a different payload invalidates its prior approval; edits
+must be saved and approved again using the normal payload protocol. Missing
+information is marked as not recorded, never inferred.
+
 ### Publish payload (`--kind publish`)
 
 ```json
@@ -119,8 +144,10 @@ The default review loop is 2 rounds. Review fixes prefer Sonnet for concrete fil
 
 ## Safety rules
 
-- A write runs only with a token from `approve`, which is issued only when the
-  hash shown to the user equals the saved payload hash. Re-saving a different
+- Gated commit, push, and Jira/GitHub writes require a token from `approve`,
+  which is issued only when the hash shown to the user equals the saved payload
+  hash. Local branch creation, state, and report writes are not approval-gated.
+  Re-saving a different
   payload deletes the approval. Editing the payload file after saving blocks
   every write (hash mismatch). Tokens expire after 30 minutes.
 - Operation ledger: `publish.commit` -> `publish.push` -> `publish.pr` and
@@ -137,6 +164,8 @@ The default review loop is 2 rounds. Review fixes prefer Sonnet for concrete fil
 - Never merges, rebases, transitions, assigns, or edits Jira issues. Jira
   comments go through the Atlassian MCP; `jira-comment-acli` is an approved
   fallback that first checks for an identical existing comment.
+- Direct Jira REST subtask creation and comment posting, and a `gh`-based `ship`
+  helper, are not implemented. The `/story-ship` phase command is separate.
 
 ## Tests
 

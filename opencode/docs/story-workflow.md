@@ -1,6 +1,6 @@
 # Story Flow: 13-Step Jira Story Workflow
 
-This workflow takes one Jira story in `oceanview_amazonconnect` from gap analysis to a reviewed draft pull request and a comment on the story. A primary orchestrator agent, `story-flow`, hands each step to a specialised subagent, and each step runs on its own model. Jira is accessed only through the Atlassian MCP server, and GitHub only through the GitHub MCP server.
+This workflow takes one Jira story in `oceanview_amazonconnect` from gap analysis to a reviewed draft pull request and a comment on the story. The `story-flow` orchestrator uses the deterministic helper for mechanical work and delegates planning, implementation, review, and some external writes. Jira writes normally use Atlassian MCP, and draft PR creation uses GitHub MCP. The helper also uses Git, read-only GitHub REST checks, and optional `acli` checks or a separately approved comment fallback.
 
 ```
 /story OCEAN-1234 [REPO=<path>] [from=<n>] [only=<n>] [release=vN] [review-rounds=2]
@@ -30,7 +30,7 @@ flowchart TD
 
     subgraph PREPARE[" 2 · Prepare "]
         G4["Auto name: feature/OCEAN-xxxx-small-description"]
-        S4["4 · Create branch<br/>from latest origin/release/vN<br/><small>story-git · mai-code-2-flash</small>"]
+        S4["4 · Create branch<br/>from latest origin/release/vN<br/><small>story_flow.py · no AI</small>"]
         S5["5 · Plan the story<br/><small>story-planner · claude-sonnet-5.5</small>"]
         Q5{{"Open questions?"}}:::ask
         G6{{"⛔ Confirm plan"}}:::gate
@@ -66,8 +66,8 @@ flowchart TD
 
     subgraph CLOSE[" 6 · Close "]
         G12{{"⛔ Post comment?"}}:::gate
-        S12["12 · Comment PR link on story<br/><small>story-jira · claude-haiku-5.5</small>"]
-        S13["13 · Wrap-up report<br/><small>story-flow · mai-code-2</small>"]
+        S12["12 · Draft comment with CLI; post via Jira<br/><small>story_flow.py + story-jira · claude-haiku-5.5</small>"]
+        S13["13 · Wrap-up report<br/><small>story_flow.py finish · no AI rendering</small>"]
         G12 --> S12 --> S13
     end
 
@@ -101,7 +101,7 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | 1 | Discover | Identify gaps in the story | `subtask-planner` (`mode=gaps`) | `claude-sonnet-5.5` | `docs/<KEY>/gaps.md` | Questions |
 | 2 | Discover | Plan the subtask split (`[A]`→`[B]`→`[C]`, C4 diagram) | `subtask-planner` | `claude-sonnet-5.5` | `docs/<KEY>/plan.md`, `subtasks/*.md` | — |
 | 3 | Discover | Create subtasks and Blocks links in Jira | `story-jira` | `claude-haiku-5.5` | Subtask keys | ⛔ Create in Jira |
-| 4 | Prepare | Create `feature/<KEY>-small-description` (named automatically) from the latest `origin/release/vN` | `story-git` | `mai-code-2-flash` | Feature branch | — |
+| 4 | Prepare | Create `feature/<KEY>-small-description` (named automatically) from the latest `origin/release/vN` | `story_flow.py` | None | Feature branch | — |
 | 5 | Prepare | Plan the story from the existing gap/subtask context; ask every open question once | Reused `subtask-planner`, or `story-planner` if unavailable | `claude-sonnet-5.5` | Draft plan and questions | Questions |
 | 6 | Prepare | Confirm and save the plan | `story-flow` | `mai-code-2` | `docs/plans/<KEY>-plan.md` | ⛔ Confirm |
 | 7 | Build | Implement the plan with tests | `story-implementer` | `claude-sonnet-5.5` | Code and tests | — |
@@ -109,8 +109,8 @@ Legend: ⛔ marks a gate, where the workflow waits for your explicit approval. B
 | 9 | Harden | **Lint, type check, tests (coverage), and `terraform fmt -check`** | CLI; `story-implementer` for fixable failures | None / `claude-sonnet-5.5` | Checks table | Must pass or accepted |
 | 10 | Harden | Local review loop: review, fix, **rerun checks** (2 rounds default) | `code-review` + `story-implementer` + CLI | `gpt-6.2-sol` / `claude-sonnet-5.5` | Round table | — |
 | 11 | Ship | **Final checks**, then commit, push, and open a draft PR to `release/vN` | CLI + `story-git` | None / `mai-code-2-flash` | PR URL | ⛔ Push + PR |
-| 12 | Close | Comment the PR link on the story | `story-jira` | `claude-haiku-5.5` | Jira comment | ⛔ Post |
-| 13 | Close | Wrap-up report and final state | `story-flow` | `mai-code-2` | `docs/<KEY>/workflow-state.md` | — |
+| 12 | Close | Draft the comment from state, then post it | `story_flow.py` + `story-jira` | None for draft / `claude-haiku-5.5` for posting | Jira comment | ⛔ Post |
+| 13 | Close | Render the final report | `story_flow.py` + orchestrator | None for report rendering | `docs/<KEY>/final.md` | — |
 
 ## Where tests and lint run
 
@@ -170,7 +170,7 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 1. **Identify gaps.** The planner reads the story, its epic, and every linked story through the Atlassian MCP server, then scans the repository. It lists gaps, risks, and assumptions. You answer each one; nothing is assumed.
 2. **Plan subtasks.** In the same session as step 1 (nothing is fetched twice), the planner splits the story into ordered, independently deliverable subtasks. Each subtask has a product description, a tech spec, a pattern reference, and acceptance criteria. The plan includes a C4 diagram, and duplicates of existing subtasks are flagged.
 3. **Create subtasks.** You see the exact summaries, links, parent, and issue type. Only after you choose **Create in Jira** are the subtasks created, linked, and verified. Subtasks that already exist are skipped.
-4. **Feature branch.** The name is built deterministically by `story_flow.py branch-name`, without a question: `feature/<KEY>-<words>` uses the first 2-5 non-filler words of the story summary in their original order, lowercase kebab-case, max 50 characters. Example: "Add callback option to the queue flow" -> `feature/OCEAN-1234-add-callback-option-queue-flow`. The base is the highest `origin/release/vN`, compared numerically. The step stops if there are uncommitted changes or the branch already exists (`dup-check --kind branch`).
+4. **Feature branch.** `story_flow.py create-branch` checks the worktree, fetches origin, selects the requested or highest numeric `origin/release/vN`, checks local and remote duplicates, creates a non-tracking branch, and records the result in state. The name uses up to five non-filler summary words, lowercase kebab-case, max 50 characters. Example: "Add callback option to the queue flow" -> `feature/OCEAN-1234-add-callback-option-queue-flow`. Dirty trees, missing releases, and duplicates stop for a user decision; existing branches are not automatically adopted.
 5. **Plan the story.** The planner follows the repository instructions and workflows, and every step references an existing pattern. Every unconfirmed value becomes a question with concrete options. The loop repeats until no questions remain open.
 6. **Confirm and save.** You review the goal, success criteria, out-of-scope items, risks, and steps, then choose **Confirm**, **Edit**, or **Cancel**. The approved plan is saved with checkboxes.
 7. **Implement.** The implementer works step by step, using the repository workflows and instructions. It adds tests and formats each touched package. It never commits or pushes.
@@ -178,8 +178,8 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 9. **Checks.** The CLI runs lint, type check, tests (with coverage), and applicable `terraform fmt -check` for each touched package, sequentially and without an AI call. Fixable Python check failures go to `story-implementer` with the relevant diagnostics, followed by another scripted run (at most three repairs per check). Missing prerequisites and timeouts require a user decision; Terraform formatting remains verification-only. The workflow does not continue until all checks pass, unless you accept a failure as an open item.
 10. **Review loop (up to 2 rounds by default, local).** Round 1 is the full level-3 review of all local changes against the release branch. Later rounds continue the same reviewer session and re-review only the files the fixes changed. After each fix, lint and tests run again for the affected packages. Concrete file/line findings are fixed by Sonnet; Opus is used only after repeated failure on the same finding. Nothing is committed or pushed. The loop ends at the first clean round.
 11. **Final checks, push, and draft PR.** Lint, type check, tests, and `terraform fmt -check` run one last time for every package that changed since its last passing check. Only when they pass do you see the commit message, files, checks table, review table, and payload hash for approval. The CLI then commits and pushes (never force), and `story-git` creates the draft PR from the same hashed payload with the repository's PR template.
-12. **Jira comment.** You approve the comment text before it is posted. It contains the PR link, branch, subtasks, check and review summary, and open items.
-13. **Wrap-up.** The orchestrator prints the final state table, the PR URL, the subtask keys, the check and review tables, any open items, and the next command.
+12. **Jira comment.** `story_flow.py jira-comment-draft` renders and saves the comment from recorded state, including the PR link, branch, subtask reference, checks, reviews, and open items. You approve the exact text and hash before the existing Jira writer posts it; missing information is marked as not recorded.
+13. **Wrap-up.** After recording the actual step statuses, the orchestrator runs `story_flow.py finish --repo <REPO> --key <KEY> --write` and presents its Markdown directly. It includes the state, PR URL, recorded subtask keys, available check and review tables, open items, and a next command when work remains. The same report is saved to `docs/<KEY>/final.md`.
 
 ## Run and resume
 
@@ -199,7 +199,7 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 
 ## Deterministic CLI and AI boundaries
 
-`story_flow.py` (installed to `<base>/tools/story-flow/`, standard-library Python, no LLM calls) does every mechanical, repeatable task. AI agents are used only for judgment, implementation, reviews, and the MCP transport the CLI cannot perform.
+`story_flow.py` (installed to `<base>/tools/story-flow/`, standard-library Python, no LLM calls) handles the mechanical tasks listed below. Agents still handle judgment, implementation, reviews, and the existing MCP write transports.
 
 | Done by the CLI (no AI) | Done by AI agents |
 |---|---|
@@ -207,14 +207,16 @@ Reviews run on GPT models and implementation on Claude, so the reviewer does not
 | Create `docs/<KEY>/` and its `.gitignore` | Implementation plan and questions (`story-planner`) |
 | Init, validate, and update `workflow-state.json` (atomic, locked); render `workflow-state.md` | Approval gates and questions to you (`story-flow`) |
 | Pick the resume step (`next`) | Code changes and fixes (`story-implementer`) |
-| Branch name (`branch-name`) | Reviews (`code-review`) |
+| Branch naming and creation (`branch-name`, `create-branch`) | Reviews (`code-review`) |
 | Package checks, fingerprints, which checks must rerun, cache freshness | Minimal fixes for actionable check failures (`story-implementer`) |
-| Save exact payloads with SHA-256, verify hashes, issue approval tokens | Jira subtasks and comments via Atlassian MCP (`story-jira`) |
+| Render comment draft from state; save exact payloads with SHA-256, verify hashes, issue approval tokens | Jira subtasks and comments via Atlassian MCP (`story-jira`) |
 | Read-only preflight for git, Jira (`acli`), GitHub | Draft PR via GitHub MCP (`story-git action=pr`) |
 | Duplicate checks, operation ledger, commit and push | |
 | Failure classification, two-identical-failure cap, execution log, handoff/final reports | |
 
 Duplicate detection scope: `branch` checks local and remote git, `pr` reads open PRs through the GitHub REST API, `jira-comment` checks the ledger and, when `acli` is available, the story's comments. `subtasks` checks the **local ledger only** and does not query Jira; `story-jira` separately skips summaries that already exist on the story.
+
+**Not implemented:** deterministic Jira REST subtask creation, a `gh`-based `story_flow.py ship` command, and Jira REST comment posting. `/story-ship` is an OpenCode phase command, not the proposed helper command. The existing MCP writers and approval gates remain in use. Graphify queries are read-only and agents must not read or grep `graph.json`; an automatically generated `graph-slice.txt` is not currently provided. Token-saving percentages for these proposed changes have not been measured.
 
 Write protocol for every Jira or GitHub write: write preflight -> duplicate check -> save the exact payload -> you approve the shown hash -> `approve` issues a 30-minute token -> the operation runs through the ledger (`begin`/`done`/`fail`). Subagents receive `payload=<path>` and `sha256=<hash>` and verify the hash with the CLI before writing. Done operations are skipped on rerun, so a partially finished publish resumes safely. Two identical failures block the operation until you decide. The `acli` Jira comment is a fallback only after an MCP failure and a separate approval.
 
@@ -243,7 +245,7 @@ Write protocol for every Jira or GitHub write: write preflight -> duplicate chec
 | `.opencode/agents/story-flow.md` | Orchestrator, which also runs steps 6 and 13 |
 | `.opencode/agents/subtask-planner.md` | Steps 1–2 |
 | `.opencode/agents/story-jira.md` | Steps 3 and 12 |
-| `.opencode/agents/story-git.md` | Steps 4 and 9, plus pushing fixes |
+| `.opencode/agents/story-git.md` | Draft PR creation in step 11 |
 | `.opencode/agents/story-planner.md` | Step 5 |
 | `.opencode/agents/story-implementer.md` | Step 7 and the fixes in steps 8 and 11 |
 | `.opencode/agents/code-review.md` | Steps 8 and 11 |

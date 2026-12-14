@@ -153,7 +153,7 @@ Parse with `$SF parse <raw input>` (never by hand) and echo the parsed JSON in o
 ## Deterministic helper CLI (`$SF`)
 Every mechanical operation goes through `story_flow.py` (standard library Python, no AI). You keep only judgment (planning, gap/question handling, approval gates, choosing findings to fix) and launch AI subagents only for implementation, reviews, checks with fixes, and the MCP transport that the CLI cannot do (Jira create/comment, draft PR). Mechanical work that must use the CLI: command parsing, repo/remote resolution, story directory and `.gitignore`, state init/validation/update, resume selection, branch naming, package fingerprints and check freshness, cache freshness, payload save/hash verification, approvals, read-only preflight, duplicate checks, commit/push, the operation ledger, failure classification and retry cap, the execution log, and handoff/final reports. Never re-implement in your own reasoning what the CLI does, and never edit `workflow-state.json`, `workflow-state.md`, `payloads/`, `approvals/`, or `execution-log.jsonl` by hand.
 - Locate it once: `test -f "$REPO/.opencode/tools/story-flow/story_flow.py"` (only when REPO is already known), else `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/tools/story-flow/story_flow.py`. `SF="python3 <path>"`, `S="--repo <REPO> --key <KEY>"`. Missing: tell the user to rerun the kit installer and stop.
-- Output is JSON. Exit `0` ok, `1` operation failed (use `class` and `retry_allowed`), `2` usage/validation error (fix the call or report), `3` ask the user, `4` blocked by a safety rule (show it; never work around it).
+- Output is JSON except successful `finish`, which prints Markdown directly; errors remain JSON. Exit `0` ok, `1` operation failed (use `class` and `retry_allowed`), `2` usage/validation error (fix the call or report), `3` ask the user, `4` blocked by a safety rule (show it; never work around it).
 - The CLI writes `docs/<KEY>/execution-log.jsonl` itself. Usage reference: `tools/story-flow/README.md`.
 
 | Need | Command |
@@ -164,16 +164,16 @@ Every mechanical operation goes through `story_flow.py` (standard library Python
 | Resume step | `$SF next $S [--from n] [--only n] [--deep-review]` |
 | Update a step / fields | `$SF state $S set-step --step n --status <s> --model <m> --output <link>`; `$SF state $S set --field <name>=<value>` (`feature_branch`, `base_branch`, `release`, `summary`, `story_url`, `packages=a,b`, `session.<name>=<id>`) |
 | Review row / open item | `$SF state $S add-review ...`; `$SF state $S add-open-item --text ...` |
-| Branch name | `$SF branch-name --key <KEY> --summary "<summary>"` |
+| Create feature branch | `$SF create-branch $S --summary "<summary>" [--release vN]`; fetches origin, rejects a dirty tree or duplicate, selects the release and records branch state |
 | Run/reuse package checks | `$SF checks $S needed`; `$SF checks $S run --package p` runs lint, type-check, tests and applicable Terraform fmt without an agent; it records only stable results. For an external check, capture `$SF fingerprint --repo <REPO> --package p` first, then `$SF checks $S record --package p --result pass --before <fingerprint>` only if unchanged. `fail`/`accepted` can be recorded without `--before`; accepted results are never cached as passing. |
 | Cache freshness (`cache=<dir>`) | `$SF cache check --repo <REPO> --cache <dir>`; after (re)building: `$SF cache stamp ...` |
 | Read-only preflight | `$SF preflight $S --check git --check jira --check github [--write]` |
 | Duplicates | `$SF dup-check $S --kind branch --branch <b>` (local + remote git) / `--kind pr` (GitHub REST read) / `--kind jira-comment` (ledger + `acli` comment list when available) / `--kind subtasks` (**local ledger only**; it does not query Jira; `story-jira` itself skips summaries that already exist on the story) |
-| Save exact gate payload | `$SF payload $S save --kind subtasks/publish/jira-comment --file <tmp file>` |
+| Save exact gate payload | `$SF payload $S save --kind subtasks/publish/jira-comment --file <tmp file>`; `$SF jira-comment-draft $S` renders and saves a comment from recorded state |
 | Record approval | `$SF approve $S --kind <kind> --sha256 <hash shown at the gate>` -> token |
 | Gated writes | `$SF publish $S commit/push --token <t>`; `$SF op $S begin/done/fail --kind <kind> --op <op> --token <t>` |
 | Ledger / failures | `$SF op $S status` |
-| Handoff / report | `$SF report $S --kind handoff/final --write` |
+| Handoff / final report | `$SF report $S --kind handoff --write` / `$SF finish $S --write` (direct Markdown) |
 
 ## Write protocol (every Jira or GitHub write)
 1. **Write preflight**: `$SF preflight $S --write` with the checks the write needs (`git`+`github` for publish, `jira` for acli fallback). Any `fail`: show it, stop.
@@ -220,7 +220,7 @@ Reviews use a different model family (GPT) than the implementer (Claude), so fin
 | 1 | Gap analysis | `subtask-planner` (`mode=gaps`) | Medium | `github-copilot/claude-sonnet-5.5` |
 | 2 | Subtask plan (same session as step 1) | `subtask-planner` (`mode=plan`) | Medium | `github-copilot/claude-sonnet-5.5` |
 | 3 | Create subtasks | `story-jira` (`action=create-subtasks`) | Small | `github-copilot/claude-haiku-5.5#low` |
-| 4 | Feature branch | `story-git` (`action=branch`) | Small | `github-copilot/mai-code-2-flash#low` |
+| 4 | Feature branch | `$SF create-branch` | None | None |
 | 5 | Implementation plan + questions | `story-planner` | Medium | `github-copilot/claude-sonnet-5.5` |
 | 6 | Confirm + save plan | you (orchestrator) | Medium | `github-copilot/mai-code-2` (session model) |
 | 7 | Implement | `story-implementer` | Medium | `github-copilot/claude-sonnet-5.5` |
@@ -265,7 +265,7 @@ Continue the **same** `subtask-planner` session from step 1: call the `subagent`
 Show the exact ordered summaries, Blocks links, parent, project, and issue type. Save that exact payload (`$SF payload $S save --kind subtasks`) and check `$SF dup-check $S --kind subtasks`. Ask: **Create in Jira / Edit / Skip step / Cancel**. Only on **Create in Jira**: `$SF approve`, `$SF op $S begin --kind subtasks --op create --token <t>`, then launch `story-jira` with `action=create-subtasks`, the story key, the cloudId, `REPO=<REPO>`, `sf=<CLI path>`, `payload=docs/<KEY>/payloads/subtasks.payload`, and `sha256=<approved hash>` (never paste the payload; it holds summary, markdown description per the jira-subtask-writer description rules, issue type, links). Record `$SF op $S done --ref <keys>` or `fail`. Write the returned keys into `plan.md` and the subtask files.
 
 ### 4. Create feature branch (no question)
-Get the name from `$SF branch-name --key <KEY> --summary "<story summary>"` (rules: `feature/<KEY>-<2-5 words>`, lowercase kebab-case, no filler words, max 50 characters, always `feature/`). Exit 3: ask the user for a name. Run `$SF dup-check $S --kind branch --branch <name>`; if it exists locally or remotely ask **Use existing / Append suffix / Stop**. Show the name in one line, then launch `story-git` with `action=branch branch=<name> release=<vN or latest>`. Record base and branch with `$SF state $S set --field feature_branch=<b> --field base_branch=<base> --field release=<vN>`.
+Run `$SF create-branch $S --summary "<story summary>" [--release vN]`. The helper checks the working tree, fetches origin, selects the requested or highest numeric release, checks local and remote duplicates, creates the feature branch, and records the branch and base in state. Show the resulting branch and base in one line. Exit 3: show the reason and ask the user how to resolve it; never automatically adopt an existing branch or discard changes. On any failure stop; if branch creation succeeded but state saving was interrupted, inspect the worktree and state before proceeding.
 
 ### 5. Plan the story (no assumptions)
 Reuse the step 1-2 `subtask-planner` session when available. Give it `mode=implementation-plan`, the approved branch, and the answer records. It must produce the implementation plan from the same gaps/subtask context without re-reading Jira or linked issues. Only if the session is unavailable, launch `story-planner` once with paths of `gaps.md`, `plan.md`, subtask files, and answers. Ask **every** question once; reuse the session until it reports zero open questions. Do not launch both planners for the same story.
@@ -301,7 +301,7 @@ Record each round with `$SF state $S add-review --round r --findings H/M/L --fix
 3. On approval: `$SF approve $S --kind publish --sha256 <hash>`, then `$SF publish $S commit --token <t>`, then `$SF publish $S push --token <t>`, then `$SF op $S begin --kind publish --op pr --token <t>`; on `run` launch `story-git` with `action=pr REPO=<REPO> sf=<CLI path> payload=docs/<KEY>/payloads/publish.payload sha256=<approved hash> branch=<branch>` and record `$SF op $S done --kind publish --op pr --ref <PR URL>` (or `fail` with the verbatim error). An open PR found by `dup-check` is recorded with `op begin` + `op done --ref <url>` instead of creating another. Follow the failure cap of the write protocol.
 
 ### 12. Comment on the story (gate)
-Show the comment text: PR link, branch, subtasks created, check summary, review summary, open items. Save it exactly with `$SF payload $S save --kind jira-comment` and run `$SF dup-check $S --kind jira-comment`. Ask **Post comment / Edit / Skip**. On approval: `$SF approve`, `$SF op $S begin --kind jira-comment --op comment --token <t>`, launch `story-jira` with `action=comment`, `REPO=<REPO>`, `sf=<CLI path>`, `payload=docs/<KEY>/payloads/jira-comment.payload`, and `sha256=<approved hash>`, then `op done` or `op fail`. MCP failure: follow the approved acli fallback rule of the write protocol.
+Run `$SF jira-comment-draft $S` to render and save the exact comment from recorded state. Show its `body` and `sha256`; entries not recorded are explicitly marked. For edits, save the revised text with `$SF payload $S save --kind jira-comment --file <tmp file>` and show the new hash. Run `$SF dup-check $S --kind jira-comment`. Ask **Post comment / Edit / Skip**. On approval: `$SF approve`, `$SF op $S begin --kind jira-comment --op comment --token <t>`, launch `story-jira` with `action=comment`, `REPO=<REPO>`, `sf=<CLI path>`, `payload=docs/<KEY>/payloads/jira-comment.payload`, and `sha256=<approved hash>`, then `op done` or `op fail`. MCP failure: follow the approved acli fallback rule of the write protocol.
 
 ## Token budget
 - Batch independent subagent launches and tool calls into one turn.
@@ -314,10 +314,10 @@ Show the comment text: PR link, branch, subtasks created, check summary, review 
 - Never assume a value; if unsure, ask with the `question` tool.
 - On any subagent failure: stop, record it (`$SF state $S set-step --step n --status failed --output "<exact error>"`, plus `$SF op $S fail` for writes), show it, and ask **Retry / Skip / Stop**. Never retry an operation the CLI reports as blocked without a new user decision.
 - Never commit or push yourself except through `$SF publish` with a fresh approval token. Never merge, force-push, or rebase. Never merge a PR. Never transition, assign, or edit Jira issues.
-- Do not revert or overwrite user changes. If the `git.status` preflight row is `warn` (unrelated changes) before step 4, ask before continuing.
+- Do not revert or overwrite user changes. If the `git.status` preflight row is `warn` before step 4, stop and ask the user to resolve or preserve the changes; branch creation requires a clean working tree.
 
 ### 13. Wrap-up report
-Mark all steps via `$SF state`, then print `$SF report $S --kind final --write` (markdown) plus created subtask keys. No writes to Jira or GitHub in this step. Phase breaks (after steps 6 and 10) use `$SF report $S --kind handoff --write` for the handoff.
+Record the actual step statuses via `$SF state`, including step 13, then run `$SF finish $S --write` and present its Markdown output directly without rewriting it. The report includes recorded subtask keys in the operation ledger when available. It saves the same text to `docs/<KEY>/final.md`. No writes to Jira or GitHub in this step. Phase breaks (after steps 6 and 10) use `$SF report $S --kind handoff --write` for the handoff.
 
 ## Final output
-The CLI report: parsed command, state table, branch, PR URL, ledger, checks table, review-loop table, open items, next command (`/story <KEY> from=<n>`).
+The `finish` Markdown report: state table, branch, PR URL, available ledger/check/review tables, open items, and the next command when work remains.

@@ -72,7 +72,7 @@
 
 <header>
   <h1>Story Flow — 13-Step Jira Story Workflow</h1>
-  <p>This workflow takes one Jira story in <code style="background:rgba(255,255,255,.15);color:#fff">oceanview_amazonconnect</code> from gap analysis to a reviewed draft pull request and a Jira comment. A primary orchestrator agent (<b>story-flow</b>) delegates each step to a specialised subagent, and each step runs on its own model. All Jira access goes through the Atlassian MCP server and all GitHub access goes through the GitHub MCP server.</p>
+  <p>This workflow takes one Jira story in <code style="background:rgba(255,255,255,.15);color:#fff">oceanview_amazonconnect</code> from gap analysis to a reviewed draft pull request and a Jira comment. The <b>story-flow</b> orchestrator combines deterministic helper commands with specialised agents. Jira writes normally use Atlassian MCP; draft PR creation uses GitHub MCP. The helper also uses Git, read-only GitHub REST checks, and optional <code>acli</code> checks or a separately approved comment fallback.</p>
   <div class="cmd">/story OCEAN-1234 &nbsp;[REPO=&lt;path&gt;] [from=&lt;n&gt;] [only=&lt;n&gt;] [release=vN] [review-rounds=2]</div>
   <p><a style="color:#fff;text-decoration:underline" href="DEVELOPER_WORKFLOW.html">New developer: prerequisites and step-by-step onboarding</a></p>
 </header>
@@ -163,8 +163,8 @@
       <div class="card">
         <span class="phase-label">Prepare</span>
         <h4>Create the feature branch</h4>
-        <p>The branch name is built deterministically by <code>story_flow.py branch-name</code>, without asking: <code>feature/&lt;KEY&gt;-&lt;words&gt;</code> uses the first 2–5 non-filler words of the story summary in their original order, lowercase kebab-case (max 50 characters). Example: “Add callback option to the queue flow” → <code>feature/OCEAN-1234-add-callback-option-queue-flow</code>. The branch is created from the newest <code>origin/release/vN</code>; versions are sorted numerically, so <code>v10</code> counts as newer than <code>v9</code>. The step stops if there are uncommitted changes or the branch already exists.</p>
-        <div class="meta"><span class="tag agent">story-git · branch</span><span class="tag model">mai-code-2-flash</span><span class="tag out">feature/OCEAN-xxxx-…</span></div>
+        <p><code>story_flow.py create-branch</code> names and creates the feature branch without an agent. The name uses up to five non-filler words of the story summary in their original order, lowercase kebab-case (max 50 characters). Example: “Add callback option to the queue flow” → <code>feature/OCEAN-1234-add-callback-option-queue-flow</code>. It fetches origin and uses the requested release or newest numeric <code>origin/release/vN</code>, so <code>v10</code> counts as newer than <code>v9</code>. The step stops for uncommitted changes, missing releases, or existing local or remote branches.</p>
+        <div class="meta"><span class="tag agent">story_flow.py · branch</span><span class="tag model">no AI</span><span class="tag out">feature/OCEAN-xxxx-…</span></div>
       </div>
     </div>
 
@@ -248,7 +248,7 @@
       <div class="card">
         <span class="phase-label">Close</span>
         <h4>Comment on the original story <span class="gate">⛔ Gate</span></h4>
-        <p>You approve the comment text before it is posted. The comment contains the PR link, the branch, the created subtasks, a summary of the checks and reviews, and any open items. It is posted through the Atlassian MCP server.</p>
+        <p><code>story_flow.py jira-comment-draft</code> renders and saves the comment from recorded state: PR link, branch, subtask reference, checks, reviews, and open items. You approve the exact text and hash before it is posted through the Atlassian MCP server. Missing details are marked as not recorded.</p>
         <div class="meta"><span class="tag agent">story-jira · comment</span><span class="tag model">claude-haiku-5.5</span><span class="tag out">Jira comment</span></div>
       </div>
     </div>
@@ -258,8 +258,8 @@
       <div class="card">
         <span class="phase-label">Close</span>
         <h4>Wrap-up report</h4>
-        <p>The state file is finalised. The orchestrator prints the step status table, the branch, the PR URL, the subtask keys, the checks and review-loop tables, any open items, and the next command. Nothing else is written to Jira or GitHub.</p>
-        <div class="meta"><span class="tag agent">story-flow (orchestrator)</span><span class="tag model">mai-code-2</span><span class="tag out">docs/&lt;KEY&gt;/workflow-state.md</span></div>
+        <p>After recording step statuses, the orchestrator runs <code>story_flow.py finish --repo &lt;REPO&gt; --key &lt;KEY&gt; --write</code>. The helper prints Markdown and saves the same report to <code>docs/&lt;KEY&gt;/final.md</code>. Nothing else is written to Jira or GitHub.</p>
+        <div class="meta"><span class="tag agent">story_flow.py · finish</span><span class="tag model">no AI rendering</span><span class="tag out">docs/&lt;KEY&gt;/final.md</span></div>
       </div>
     </div>
   </div>
@@ -274,31 +274,32 @@
     <tr><td>1</td><td>Identify gaps</td><td><code>subtask-planner</code></td><td><code>claude-sonnet-5.5</code></td><td>docs</td><td>Questions</td></tr>
     <tr><td>2</td><td>Plan subtasks</td><td><code>subtask-planner</code></td><td><code>claude-sonnet-5.5</code></td><td>docs</td><td>—</td></tr>
     <tr><td>3</td><td>Create subtasks</td><td><code>story-jira</code></td><td><code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
-    <tr><td>4</td><td>Feature branch (auto name)</td><td><code>story-git</code></td><td><code>mai-code-2-flash</code></td><td>local git</td><td>—</td></tr>
+    <tr><td>4</td><td>Feature branch (auto name)</td><td><code>story_flow.py</code></td><td>no AI</td><td>local git</td><td>—</td></tr>
     <tr><td>5</td><td>Plan from the reused gap/subtask context</td><td><code>subtask-planner</code> or <code>story-planner</code></td><td><code>claude-sonnet-5.5</code></td><td>—</td><td>Questions</td></tr>
     <tr><td>6</td><td>Confirm &amp; save plan</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>⛔ Yes</td></tr>
     <tr><td>7</td><td>Implement</td><td><code>story-implementer</code></td><td><code>claude-sonnet-5.5</code></td><td>code</td><td>—</td></tr>
     <tr><td>8</td><td>Deep review (optional, <code>deep-review</code>)</td><td><code>code-review</code></td><td><code>gpt-6.2-sol</code></td><td>report</td><td>Pick fixes</td></tr>
     <tr><td>9</td><td>Lint, type check, tests, applicable Terraform fmt</td><td><code>story_flow.py</code>; <code>story-implementer</code> for fixable failures</td><td>no AI / <code>claude-sonnet-5.5</code></td><td>check state; code if fixed</td><td>Must pass or be accepted</td></tr>
-    <tr><td>10</td><td>Local review loop ×4 (+ checks)</td><td><code>code-review</code> + <code>story-implementer</code> + CLI</td><td><code>gpt-6.2-sol</code> / <code>claude-sonnet-5.5</code> (Opus escalation) / no AI</td><td>code</td><td>—</td></tr>
+    <tr><td>10</td><td>Local review loop (2 rounds by default, plus checks)</td><td><code>code-review</code> + <code>story-implementer</code> + CLI</td><td><code>gpt-6.2-sol</code> / <code>claude-sonnet-5.5</code> (Opus escalation) / no AI</td><td>code</td><td>—</td></tr>
     <tr><td>11</td><td>Final checks + commit/push (CLI) + draft PR</td><td><code>story_flow.py</code> + <code>story-git</code></td><td>no AI / <code>mai-code-2-flash</code></td><td>GitHub</td><td>⛔ Yes</td></tr>
-    <tr><td>12</td><td>Jira comment</td><td><code>story-jira</code></td><td><code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
-    <tr><td>13</td><td>Wrap-up report</td><td><code>story-flow</code></td><td><code>mai-code-2</code></td><td>docs</td><td>—</td></tr>
+    <tr><td>12</td><td>Jira comment</td><td><code>story_flow.py</code> draft + <code>story-jira</code> post</td><td>no AI / <code>claude-haiku-5.5</code></td><td>Jira</td><td>⛔ Yes</td></tr>
+    <tr><td>13</td><td>Wrap-up report</td><td><code>story_flow.py finish</code> + orchestrator</td><td>no AI rendering</td><td>docs</td><td>—</td></tr>
   </table>
 
   <h2>Deterministic CLI and AI boundaries</h2>
-  <p><code>story_flow.py</code> (installed to <code>&lt;base&gt;/tools/story-flow/</code>, standard-library Python, no LLM calls) does every mechanical, repeatable task. AI agents are used only for judgment, implementation, reviews, and the MCP transport the CLI cannot perform.</p>
+  <p><code>story_flow.py</code> (installed to <code>&lt;base&gt;/tools/story-flow/</code>, standard-library Python, no LLM calls) handles the mechanical tasks below. Agents still handle judgment, implementation, reviews, and the existing MCP write transports.</p>
   <table>
     <tr><th>Done by the CLI (no AI)</th><th>Done by AI agents</th></tr>
     <tr><td>Parse <code>/story</code> input; resolve REPO and <code>OWNER/NAME</code></td><td>Gap analysis and subtask plan</td></tr>
     <tr><td>Create <code>docs/&lt;KEY&gt;/</code> and its <code>.gitignore</code></td><td>Implementation plan and questions</td></tr>
     <tr><td>Init, validate, update state (atomic, locked); pick the resume step</td><td>Approval gates and questions to you</td></tr>
-    <tr><td>Branch name, package checks and fingerprints, check and cache freshness</td><td>Code changes and fixes</td></tr>
-    <tr><td>Exact payloads with SHA-256, hash-bound approval tokens</td><td>Reviews; small fixes when checks fail</td></tr>
+    <tr><td>Branch naming and creation, package checks and fingerprints, check and cache freshness</td><td>Code changes and fixes</td></tr>
+    <tr><td>Comment draft, exact payloads with SHA-256, hash-bound approval tokens</td><td>Reviews; fixes when checks fail</td></tr>
     <tr><td>Read-only preflight (git, <code>acli</code>, GitHub REST GET), duplicate checks</td><td>Jira subtasks/comments via Atlassian MCP</td></tr>
     <tr><td>Commit and push, operation ledger, failure classes, two-identical-failure cap, execution log, handoff/final reports</td><td>Draft PR via GitHub MCP</td></tr>
   </table>
   <p><b>Check freshness:</b> A pass is reused only when the package fingerprint is unchanged before and after the checks. The fingerprint includes the package, all <code>common_*</code> and <code>service_*</code> packages, its Terraform directory, <code>ruff.toml</code>, and <code>pytest.toml</code>, including untracked files. Generated coverage and cache files are excluded; symlinks are rejected. Accepted failures are open items, not cached passes. Taskfiles can install development dependencies and write coverage artifacts.</p>
+  <p><b>Not implemented:</b> direct Jira REST subtask creation or comment posting, a <code>gh</code>-based <code>story_flow.py ship</code> command, and an automatically generated Graphify slice. <code>/story-ship</code> is an OpenCode phase command, not the proposed helper command. Existing MCP writers and approval gates remain in use.</p>
   <p><b>Duplicate detection scope:</b> <code>branch</code> checks local and remote git; <code>pr</code> reads open PRs through the GitHub REST API; <code>jira-comment</code> checks the ledger and, when <code>acli</code> is available, the story's comments. <code>subtasks</code> checks the <b>local ledger only</b> and does not query Jira; <code>story-jira</code> separately skips summaries that already exist on the story.</p>
   <p><b>Write protocol:</b> write preflight → duplicate check → save exact payload → you approve the shown hash → 30-minute token → ledger <code>begin</code>/<code>done</code>/<code>fail</code>. Subagents get <code>payload=&lt;path&gt;</code> and <code>sha256=&lt;hash&gt;</code> and verify the hash with the CLI before writing. Done operations are skipped on rerun, so a partial publish resumes safely. Two identical failures block the operation until you decide. The <code>acli</code> Jira comment is a fallback only after an MCP failure and a separate approval.</p>
   <div class="grid2">

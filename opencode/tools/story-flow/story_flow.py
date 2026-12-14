@@ -15,8 +15,9 @@ Safety rules enforced here:
 - Pull requests and MCP Jira comments are created by subagents; this tool only
   gates and records them (`op begin` / `op done` / `op fail`).
 
-Every command prints one JSON object on stdout. Exit codes: 0 ok, 1 error,
-2 usage/validation error, 3 needs user decision, 4 blocked by safety rule.
+Commands print JSON on stdout, except successful `finish`, which prints Markdown.
+Errors still print JSON. Exit codes: 0 ok, 1 error, 2 usage/validation error,
+3 needs user decision, 4 blocked by safety rule.
 """
 
 import argparse
@@ -127,6 +128,17 @@ def run(cmd: list[str], cwd: Path | None = None, timeout: int = 60) -> subproces
 
 def git(repo: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
     return run(["git", *args], cwd=repo, timeout=timeout)
+
+
+def git_bytes(repo: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[bytes]:
+    """Read exact Git output bytes for staged paths and file content."""
+    command = ["git", *args]
+    try:
+        return subprocess.run(command, cwd=repo, capture_output=True, timeout=timeout, check=False)
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(command, 127, b"", b"git: command not found")
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(command, 124, b"", b"git: timed out")
 
 
 def normalize_key(raw: str) -> str | None:
@@ -426,6 +438,60 @@ def branch_name(key: str, summary: str) -> str:
     return (prefix + "-".join(chosen)).rstrip("-")
 
 
+def create_branch(story: Story, state: dict[str, Any], summary: str, release: str | None) -> dict[str, Any]:
+    """Create a feature branch without changing or adopting existing work."""
+    root = git(story.repo, "rev-parse", "--show-toplevel")
+    if root.returncode or Path(root.stdout.strip()).resolve() != story.repo:
+        raise CliError("--repo must be the git worktree root", 4)
+    if state.get("repo") != str(story.repo) or state.get("key") != story.key:
+        raise CliError("state does not belong to this story and worktree", 4)
+    status = git(story.repo, "status", "--porcelain", "--untracked-files=normal")
+    if status.returncode:
+        raise CliError(f"cannot check working tree: {status.stderr.strip()}", 1)
+    if status.stdout.strip():
+        raise CliError("working tree is not clean; resolve or preserve changes before creating a branch", 3)
+    current = git(story.repo, "branch", "--show-current")
+    if current.returncode or not current.stdout.strip():
+        raise CliError("cannot create branch from a detached HEAD", 4)
+    if not summary.strip():
+        raise CliError("story summary is required to name the branch", 3)
+    branch = branch_name(story.key, summary)
+    if branch == f"feature/{story.key}" or git(story.repo, "check-ref-format", "--branch", branch).returncode:
+        raise CliError("cannot create a valid branch name from the summary", 3)
+    if release and not re.fullmatch(r"v\d+", release):
+        raise CliError("release must look like v<N>", 2)
+    fetched = git(story.repo, "fetch", "--prune", "--no-tags", "origin", timeout=120)
+    if fetched.returncode:
+        raise CliError(f"git fetch failed: {fetched.stderr.strip()}", 1)
+    refs = git(story.repo, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/release/")
+    if refs.returncode:
+        raise CliError(f"cannot list release branches: {refs.stderr.strip()}", 1)
+    releases = {m.group(1): line for line in refs.stdout.splitlines()
+                if (m := re.fullmatch(r"origin/release/(v\d+)", line))}
+    selected = release or (max(releases, key=lambda value: int(value[1:])) if releases else None)
+    if not selected or selected not in releases:
+        raise CliError(f"release branch not found on origin: {selected or 'no release/v<N> branches'}", 3)
+    base = releases[selected]
+    local = git(story.repo, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}")
+    if local.returncode not in (0, 1):
+        raise CliError(f"cannot check local branch: {local.stderr.strip()}", 1)
+    remote = git(story.repo, "ls-remote", "--heads", "origin", f"refs/heads/{branch}", timeout=120)
+    if remote.returncode:
+        raise CliError(f"cannot check remote branch: {remote.stderr.strip()}", 1)
+    if local.returncode == 0 or remote.stdout.strip():
+        raise CliError("branch already exists; ask the user before continuing", 3,
+                       branch=branch, local=local.returncode == 0, remote=bool(remote.stdout.strip()))
+    base_sha = git(story.repo, "rev-parse", "--verify", f"refs/remotes/{base}^{{commit}}")
+    if base_sha.returncode:
+        raise CliError(f"cannot resolve base commit: {base_sha.stderr.strip()}", 1)
+    switched = git(story.repo, "switch", "-c", branch, "--no-track", base)
+    if switched.returncode:
+        raise CliError(f"branch creation failed: {switched.stderr.strip()}", 1)
+    state.update(feature_branch=branch, base_branch=base.removeprefix("origin/"), release=selected)
+    return {"branch": branch, "base": state["base_branch"], "release": selected,
+            "base_sha": base_sha.stdout.strip()}
+
+
 # --------------------------------------------------------------------------- fingerprints and caches
 
 
@@ -511,6 +577,20 @@ def payload_paths(story: Story, kind: str) -> Path:
     if kind not in PAYLOAD_KINDS:
         raise CliError(f"unknown payload kind {kind!r}; use {', '.join(PAYLOAD_KINDS)}", 2)
     return story.payload_dir / f"{kind}.payload"
+
+
+def save_payload(story: Story, state: dict[str, Any], kind: str, data: bytes) -> dict[str, Any]:
+    if not data.strip():
+        raise CliError("payload is empty", 2)
+    path = payload_paths(story, kind)
+    digest = sha256_bytes(data)
+    atomic_write(path, data)
+    old = state["payloads"].get(kind, {}).get("sha256")
+    if old and old != digest:
+        with contextlib.suppress(FileNotFoundError):
+            (story.approval_dir / f"{kind}.json").unlink()
+    state["payloads"][kind] = {"sha256": digest, "path": str(path), "bytes": len(data), "saved": iso(now())}
+    return {"kind": kind, "sha256": digest, "path": str(path), "approval_reset": bool(old and old != digest)}
 
 
 def verify_payload(story: Story, state: dict[str, Any], kind: str) -> tuple[str, bytes]:
@@ -638,10 +718,10 @@ def approved_file_snapshot(repo: Path, files: list[str]) -> dict[str, str]:
 
 
 def staged_paths(repo: Path) -> list[str]:
-    result = git(repo, "diff", "--cached", "--name-only", "-z")
+    result = git_bytes(repo, "diff", "--cached", "--name-only", "-z")
     if result.returncode != 0:
         raise CliError("cannot inspect staged files", 4)
-    return [entry.decode("utf-8") for entry in result.stdout_bytes.split(b"\0") if entry]
+    return [os.fsdecode(entry) for entry in result.stdout.split(b"\0") if entry]
 
 
 def do_commit(story: Story, state: dict[str, Any], token: str) -> dict[str, Any]:
@@ -699,10 +779,10 @@ def do_commit(story: Story, state: dict[str, Any], token: str) -> dict[str, Any]
     if unexpected:
         raise CliError("commit would include unexpected staged files: " + ", ".join(unexpected), 4)
     for file, approved in snapshot.items():
-        result = git(story.repo, "show", f":{file}")
+        result = git_bytes(story.repo, "show", f":{file}")
         if result.returncode != 0:
             raise CliError(f"cannot read staged approved file: {file}", 4)
-        if sha256_bytes(result.stdout_bytes) != approved.get("sha256"):
+        if sha256_bytes(result.stdout) != approved.get("sha256"):
             raise CliError(f"staged content differs from approval: {file}", 4)
     commit = git(story.repo, "commit", "-m", message, timeout=600)
     if commit.returncode != 0:
@@ -903,6 +983,34 @@ def next_step(state: dict[str, Any], start: int | None, only: int | None, deep_r
     return {"step": None, "mode": "complete"}
 
 
+def render_jira_comment(state: dict[str, Any]) -> str:
+    """Draft a comment from recorded state; never infer missing results."""
+    pr_url = state.get("pr_url")
+    if not isinstance(pr_url, str) or not pr_url.strip():
+        raise CliError("PR URL is not recorded; cannot draft the Jira comment", 3)
+    subtask_op = state["operations"].get("subtasks.create", {})
+    subtasks = subtask_op.get("ref") if subtask_op.get("status") == "done" else None
+    lines = [f"PR: {pr_url}", f"Branch: {state.get('feature_branch') or 'Not recorded'}",
+             f"Subtasks: {subtasks or 'Not recorded'}", "", "Checks:"]
+    if state["checks"]:
+        for package, check in sorted(state["checks"].items()):
+            lines.append(f"- {package}: {check.get('result', 'Not recorded')}")
+    else:
+        lines.append("- Not recorded")
+    lines.extend(["", "Reviews:"])
+    if state["reviews"]:
+        for review in sorted(state["reviews"], key=lambda row: row["round"]):
+            lines.append(f"- Round {review['round']}: findings {review['findings']} (high/medium/low); "
+                         f"fixed {review.get('fixed') or 'Not recorded'}; checks {review.get('checks') or 'Not recorded'}")
+    else:
+        lines.append("- Not recorded")
+    lines.extend(["", "Open items:"])
+    lines.extend(f"- {item}" for item in state["open_items"])
+    if not state["open_items"]:
+        lines.append("- None recorded")
+    return "\n".join(lines) + "\n"
+
+
 def render_report(state: dict[str, Any], kind: str) -> str:
     nxt = next_step(state, None, None, False)
     lines = [f"# Story Flow {'handoff' if kind == 'handoff' else 'report'}: {state['key']}", ""]
@@ -938,6 +1046,10 @@ def build_parser() -> argparse.ArgumentParser:
     story_args(sp)
     sp.add_argument("--lite", action="store_true")
     sp.add_argument("--owner-name")
+    sp = sub.add_parser("create-branch", help="create a feature branch from an origin release")
+    story_args(sp)
+    sp.add_argument("--summary", help="story summary; defaults to the stored summary")
+    sp.add_argument("--release", help="explicit release, e.g. v10")
     sp = sub.add_parser("state")
     story_args(sp)
     sp.add_argument("action", choices=("show", "validate", "render", "set-step", "set", "add-review", "add-open-item"))
@@ -993,6 +1105,8 @@ def build_parser() -> argparse.ArgumentParser:
     story_args(sp)
     sp.add_argument("action", choices=("commit", "push"))
     sp.add_argument("--token", required=True)
+    sp = sub.add_parser("jira-comment-draft", help="render and save a Jira comment for approval")
+    story_args(sp)
     sp = sub.add_parser("jira-comment-acli", help="approved fallback when the Atlassian MCP comment failed")
     story_args(sp)
     sp.add_argument("--token", required=True)
@@ -1008,6 +1122,9 @@ def build_parser() -> argparse.ArgumentParser:
     story_args(sp)
     sp.add_argument("--kind", choices=("handoff", "final"), default="final")
     sp.add_argument("--write", action="store_true", help="also save to docs/<KEY>/<kind>.md")
+    sp = sub.add_parser("finish", help="print the final report as Markdown")
+    story_args(sp)
+    sp.add_argument("--write", action="store_true", help="also save to docs/<KEY>/final.md")
     return p
 
 
@@ -1061,6 +1178,8 @@ def story_command(story: Story, state: dict[str, Any], args: argparse.Namespace)
     cmd = args.cmd
     if cmd == "state":
         return state_command(state, args)
+    if cmd == "create-branch":
+        return create_branch(story, state, args.summary or state.get("summary", ""), args.release), 0, True
     if cmd == "next":
         return next_step(state, args.start, args.only, args.deep_review), 0, False
     if cmd == "checks":
@@ -1093,17 +1212,7 @@ def story_command(story: Story, state: dict[str, Any], args: argparse.Namespace)
     if cmd == "payload":
         path = payload_paths(story, args.kind)
         if args.action == "save":
-            data = read_input(args.file)
-            if not data.strip():
-                raise CliError("payload is empty", 2)
-            digest = sha256_bytes(data)
-            atomic_write(path, data)
-            old = state["payloads"].get(args.kind, {}).get("sha256")
-            if old and old != digest:
-                with contextlib.suppress(FileNotFoundError):
-                    (story.approval_dir / f"{args.kind}.json").unlink()
-            state["payloads"][args.kind] = {"sha256": digest, "path": str(path), "bytes": len(data), "saved": iso(now())}
-            return {"kind": args.kind, "sha256": digest, "path": str(path), "approval_reset": bool(old and old != digest)}, 0, True
+            return save_payload(story, state, args.kind, read_input(args.file)), 0, True
         digest, _ = verify_payload(story, state, args.kind)
         return {"kind": args.kind, "sha256": digest, "verified": True}, 0, False
     if cmd == "approve":
@@ -1131,6 +1240,10 @@ def story_command(story: Story, state: dict[str, Any], args: argparse.Namespace)
     if cmd == "publish":
         result = do_commit(story, state, args.token) if args.action == "commit" else do_push(story, state, args.token)
         return result, 1 if result["action"] == "failed" else 0, True
+    if cmd == "jira-comment-draft":
+        text = render_jira_comment(state)
+        saved = save_payload(story, state, "jira-comment", text.encode("utf-8"))
+        return {**saved, "body": text}, 0, True
     if cmd == "jira-comment-acli":
         result = do_acli_comment(story, state, args.token)
         return result, 1 if result["action"] == "failed" else 0, True
@@ -1140,10 +1253,11 @@ def story_command(story: Story, state: dict[str, Any], args: argparse.Namespace)
         return {"ok": ok, "write": args.write, "results": results}, 0 if ok else 4, False
     if cmd == "dup-check":
         return duplicate_check(story, state, args.kind, args.branch), 0, False
-    if cmd == "report":
-        text = render_report(state, args.kind)
+    if cmd in ("report", "finish"):
+        kind = "final" if cmd == "finish" else args.kind
+        text = render_report(state, kind)
         if args.write:
-            atomic_write(story.dir / f"{args.kind}.md", text.encode())
+            atomic_write(story.dir / f"{kind}.md", text.encode())
         return {"markdown": text}, 0, False
     raise CliError(f"unknown command {cmd}", 2)
 
@@ -1258,7 +1372,10 @@ def main(argv: list[str] | None = None) -> int:
     if story:
         story.log(args.cmd, "ok" if code == 0 else f"exit-{code}",
                   {"args": log_args, "result": {k: v for k, v in result.items() if k in ("action", "op", "error", "class", "sha256", "step", "ok")}})
-    print(json.dumps(result, indent=2, sort_keys=True))
+    if args.cmd == "finish" and code == 0:
+        print(result["markdown"], end="")
+    else:
+        print(json.dumps(result, indent=2, sort_keys=True))
     return code
 
 

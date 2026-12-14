@@ -161,11 +161,11 @@ The planner splits the story into ordered, independently deliverable subtasks wh
 
 ### 3. Create Jira subtasks
 
-The workflow shows exact summaries and dependency links before writing. You must approve the create action. Existing matching subtasks are skipped rather than duplicated.
+The workflow shows exact summaries and dependency links before writing. You must approve the create action. `story-jira` creates approved subtasks and links through Atlassian MCP and checks existing subtask summaries. The helper's subtask duplicate check covers its local ledger only; it is not a Jira-wide duplicate search.
 
 ### 4. Create the feature branch
 
-The workflow selects the latest numeric `origin/release/vN` branch and creates:
+`story_flow.py create-branch` fetches origin and selects the requested release or latest numeric `origin/release/vN` branch, then creates:
 
 ```text
 feature/<JIRA-KEY>-<short-kebab-name>
@@ -209,15 +209,15 @@ The workflow reruns checks for changed or stale packages. It then shows:
 - Review results
 - Payload SHA-256
 
-You must approve **Push and create draft PR** before commit or push occurs. The commit helper rejects unrelated staged files, changed approved file contents, protected branches, and HEADs that differ from the approved commit.
+You must approve **Push and create draft PR** before commit or push occurs. The commit helper rejects unrelated staged files, changed approved file contents, protected branches, and HEADs that differ from the approved commit. The helper performs commit and push; `story-git` creates the draft PR through GitHub MCP. There is currently no `story_flow.py ship` or `gh pr create` replacement.
 
 ### 12. Post the Jira comment
 
-After publishing, review and approve the Jira comment. It identifies the PR, branch, subtasks, checks, reviews, and open items. The comment is posted through Atlassian MCP.
+After publishing, the helper's `jira-comment-draft` command creates and saves a comment from recorded state. Review the exact text and hash, then approve it before `story-jira` posts it through Atlassian MCP. Missing information is marked as not recorded; the helper requires a recorded PR URL. Editing or regenerating different text invalidates the previous approval.
 
 ### 13. Wrap up
 
-The workflow updates the canonical state file and prints the final status, PR URL, Jira subtasks, check/review summary, and open items.
+After recording step statuses, the workflow runs `story_flow.py finish --repo <REPO> --key <KEY> --write`. It prints the final Markdown report and saves the same text to `docs/<KEY>/final.md`. The report includes recorded state, PR URL, available check/review and ledger details, open items, and a next command when applicable.
 
 ## Phase Commands
 
@@ -259,7 +259,9 @@ Important files:
 - `payloads/` — exact approval payload bytes.
 - `approvals/` — hash-bound approval tokens.
 - `execution-log.jsonl` — helper operations and outcomes.
-- `handoff.md` / `final.md` — generated handoff reports.
+- `handoff.md` / `final.md` — generated handoff and final reports.
+
+The helper renders a Jira comment with `jira-comment-draft` and prints the final report with `finish`; it does not currently create subtasks or post comments via Jira REST. Both Jira writes remain approval-gated MCP operations.
 
 Do not edit `workflow-state.json`, payloads, approvals, or logs manually. Use `story_flow.py` to inspect or update state.
 
