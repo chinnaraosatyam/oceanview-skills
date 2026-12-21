@@ -1,0 +1,103 @@
+' Preload the full C4-PlantUML stack from the local vendored bundle.
+' RELATIVE_INCLUDE must point at this folder.
+'
+' Note: C4_Sequence redefines core element/relationship macros for sequence-style
+' rendering. It is included first so later Context/Container/Component includes
+' restore the standard structural macros while sequence helpers (e.g. SHOW_INDEX)
+' remain available.
+!include_once RELATIVE_INCLUDE/C4_Sequence.puml
+!include_once RELATIVE_INCLUDE/C4_Context.puml
+!include_once RELATIVE_INCLUDE/C4_Container.puml
+!include_once RELATIVE_INCLUDE/C4_Component.puml
+!include_once RELATIVE_INCLUDE/C4_Dynamic.puml
+!include_once RELATIVE_INCLUDE/C4_Deployment.puml
+
+' Local fix: C4_Sequence includes C4_Component itself, so the include_once lines
+' above are no-ops and C4_Sequence's Rel() ("->", same rank) stays active. That
+' collapses structural diagrams into one row/column. Restore the structural Rel().
+' C4_Dynamic also auto-numbers Rel_U/D/L/R labels ("1: ..."). Here a number is only
+' added when $index is passed explicitly (dynamic diagrams: use Rel(..., $index="1")).
+!unquoted procedure Rel($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="", $index="", $rel="")
+  !if ($rel == "")
+    !$rel = "-->>"
+  !endif
+  !if ($index != "")
+    !$label = $index + ": " + $label
+  !endif
+$getRel($rel, $from, $to, $label, $techn, $descr, $sprite, $tags, $link)
+!endprocedure
+!unquoted procedure Rel($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="")
+Rel($from, $to, $label, $techn, $descr, $sprite, $tags, $link, "", "")
+!endprocedure
+!unquoted procedure Rel_D($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="", $index="")
+  !if ($index != "")
+    !$label = $index + ": " + $label
+  !endif
+$getRel($down("-","->>"), $from, $to, $label, $techn, $descr, $sprite, $tags, $link)
+!endprocedure
+!unquoted procedure Rel_D($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="")
+Rel_D($from, $to, $label, $techn, $descr, $sprite, $tags, $link, "")
+!endprocedure
+!unquoted procedure Rel_Down($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="", $index="")
+  !if ($index != "")
+    !$label = $index + ": " + $label
+  !endif
+$getRel($down("-","->>"), $from, $to, $label, $techn, $descr, $sprite, $tags, $link)
+!endprocedure
+!unquoted procedure Rel_Down($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="")
+Rel_Down($from, $to, $label, $techn, $descr, $sprite, $tags, $link, "")
+!endprocedure
+!unquoted procedure Rel_U($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="", $index="")
+  !if ($index != "")
+    !$label = $index + ": " + $label
+  !endif
+$getRel($up("-","->>"), $from, $to, $label, $techn, $descr, $sprite, $tags, $link)
+!endprocedure
+!unquoted procedure Rel_U($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="")
+Rel_U($from, $to, $label, $techn, $descr, $sprite, $tags, $link, "")
+!endprocedure
+!unquoted procedure Rel_Up($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="", $index="")
+  !if ($index != "")
+    !$label = $index + ": " + $label
+  !endif
+$getRel($up("-","->>"), $from, $to, $label, $techn, $descr, $sprite, $tags, $link)
+!endprocedure
+!unquoted procedure Rel_Up($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="")
+Rel_Up($from, $to, $label, $techn, $descr, $sprite, $tags, $link, "")
+!endprocedure
+!unquoted procedure Rel_L($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="", $index="")
+  !if ($index != "")
+    !$label = $index + ": " + $label
+  !endif
+$getRel($left("-","->>"), $from, $to, $label, $techn, $descr, $sprite, $tags, $link)
+!endprocedure
+!unquoted procedure Rel_L($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="")
+Rel_L($from, $to, $label, $techn, $descr, $sprite, $tags, $link, "")
+!endprocedure
+!unquoted procedure Rel_Left($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="", $index="")
+  !if ($index != "")
+    !$label = $index + ": " + $label
+  !endif
+$getRel($left("-","->>"), $from, $to, $label, $techn, $descr, $sprite, $tags, $link)
+!endprocedure
+!unquoted procedure Rel_Left($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="")
+Rel_Left($from, $to, $label, $techn, $descr, $sprite, $tags, $link, "")
+!endprocedure
+!unquoted procedure Rel_R($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="", $index="")
+  !if ($index != "")
+    !$label = $index + ": " + $label
+  !endif
+$getRel($right("-","->>"), $from, $to, $label, $techn, $descr, $sprite, $tags, $link)
+!endprocedure
+!unquoted procedure Rel_R($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="")
+Rel_R($from, $to, $label, $techn, $descr, $sprite, $tags, $link, "")
+!endprocedure
+!unquoted procedure Rel_Right($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="", $index="")
+  !if ($index != "")
+    !$label = $index + ": " + $label
+  !endif
+$getRel($right("-","->>"), $from, $to, $label, $techn, $descr, $sprite, $tags, $link)
+!endprocedure
+!unquoted procedure Rel_Right($from, $to, $label, $techn="", $descr="", $sprite="", $tags="", $link="")
+Rel_Right($from, $to, $label, $techn, $descr, $sprite, $tags, $link, "")
+!endprocedure
