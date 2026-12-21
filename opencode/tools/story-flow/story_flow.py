@@ -37,6 +37,31 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from story_flow_functions.adf_markdown import adf_markdown
+from story_flow_functions.approved_file_snapshot import approved_file_snapshot
+from story_flow_functions.atomic_write import atomic_write
+from story_flow_functions.branch_name import FILLER_WORDS, branch_name  # noqa: F401 (public compatibility)
+from story_flow_functions.classify_failure import classify_failure
+from story_flow_functions.cli_error import CliError
+from story_flow_functions.comment_fingerprint import comment_fingerprint
+from story_flow_functions.failure_signature import failure_signature
+from story_flow_functions.find_named import _find_named
+from story_flow_functions.git_bytes import git_bytes
+from story_flow_functions.iso import iso
+from story_flow_functions.jira_field_name import jira_field_name
+from story_flow_functions.ledger_entry import ledger_entry
+from story_flow_functions.load_publish_payload import load_publish_payload
+from story_flow_functions.markdown_cell import markdown_cell
+from story_flow_functions.normalize_key import normalize_key
+from story_flow_functions.now import now
+from story_flow_functions.parse_iso import parse_iso
+from story_flow_functions.parse_remote import parse_remote
+from story_flow_functions.plain_adf_comment import plain_adf_comment
+from story_flow_functions.read_input import read_input
+from story_flow_functions.render_jira_comment import render_jira_comment
+from story_flow_functions.run import run
+from story_flow_functions.sha256_bytes import sha256_bytes
+
 SCHEMA_VERSION = 1
 REPO_NAME = "oceanview_amazonconnect"
 APPROVAL_TTL_MINUTES = 30
@@ -73,82 +98,11 @@ FINGERPRINT_SKIP_SUFFIXES = (".pyc", ".pyo", ".coverage", ":Zone.Identifier")
 FINGERPRINT_SKIP_FILES = {"coverage.xml", ".coverage"}
 CHECK_TIMEOUT_SECONDS = 1200
 CHECK_OUTPUT_LIMIT = 4000
-FILLER_WORDS = {"the", "a", "an", "for", "to", "and", "of", "in", "on", "with", "or", "be", "is"}
-
-
-class CliError(Exception):
-    def __init__(self, message: str, code: int = 1, **extra: Any) -> None:
-        super().__init__(message)
-        self.code = code
-        self.extra = extra
-
-
 # --------------------------------------------------------------------------- helpers
-
-
-def now() -> dt.datetime:
-    return dt.datetime.now(dt.UTC).replace(microsecond=0)
-
-
-def iso(ts: dt.datetime) -> str:
-    return ts.isoformat().replace("+00:00", "Z")
-
-
-def parse_iso(value: str) -> dt.datetime:
-    return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def atomic_write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(tmp)
-        raise
-
-
-def run(cmd: list[str], cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
-    except FileNotFoundError:
-        return subprocess.CompletedProcess(cmd, 127, "", f"{cmd[0]}: command not found")
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(cmd, 124, "", f"{' '.join(cmd)}: timed out after {timeout}s")
 
 
 def git(repo: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[str]:
     return run(["git", *args], cwd=repo, timeout=timeout)
-
-
-def git_bytes(repo: Path, *args: str, timeout: int = 60) -> subprocess.CompletedProcess[bytes]:
-    """Read exact Git output bytes for staged paths and file content."""
-    command = ["git", *args]
-    try:
-        return subprocess.run(command, cwd=repo, capture_output=True, timeout=timeout, check=False)
-    except FileNotFoundError:
-        return subprocess.CompletedProcess(command, 127, b"", b"git: command not found")
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(command, 124, b"", b"git: timed out")
-
-
-def normalize_key(raw: str) -> str | None:
-    match = re.search(r"([A-Za-z][A-Za-z0-9]+)\s*-\s*(\d+)", raw)
-    return f"{match.group(1).upper()}-{match.group(2)}" if match else None
-
-
-def parse_remote(url: str) -> str | None:
-    match = re.search(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", url.strip())
-    return f"{match.group(1)}/{match.group(2)}" if match else None
 
 
 # --------------------------------------------------------------------------- story context
@@ -272,11 +226,6 @@ def validate_state(state: Any) -> list[str]:
     return errors
 
 
-def markdown_cell(value: Any) -> str:
-    text = "—" if value is None or value == "" else str(value)
-    return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
-
-
 def render_state_md(state: dict[str, Any]) -> str:
     statuses = {"todo": "⚪ To do", "in_progress": "🔵 In progress", "done": "✅ Done",
                 "skipped": "⏭️ Skipped", "failed": "❌ Failed", "blocked": "⛔ Blocked"}
@@ -340,7 +289,7 @@ def parse_command(raw: str) -> dict[str, Any]:
     tokens = raw.split()
     result: dict[str, Any] = {
         "key": None, "lite": False, "deep_review": False, "repo": None, "from": None,
-        "only": None, "release": None, "review_rounds": 2, "unknown": [],
+        "only": None, "until": None, "release": None, "review_rounds": 2, "unknown": [],
     }
     key_text: list[str] = []
     for tok in tokens:
@@ -356,7 +305,7 @@ def parse_command(raw: str) -> dict[str, Any]:
             name = name.lower()
             if name == "repo":
                 result["repo"] = value
-            elif name in ("from", "only"):
+            elif name in ("from", "until", "only"):
                 if not value.isdigit() or int(value) not in STEPS:
                     raise CliError(f"{name} must be a step 1-13", 2)
                 result[name] = int(value)
@@ -376,8 +325,10 @@ def parse_command(raw: str) -> dict[str, Any]:
     if not key:
         raise CliError("no Jira key found; ask the user", 3)
     result["key"] = key
-    if result["from"] and result["only"]:
-        raise CliError("use either from= or only=, not both", 2)
+    if result["only"] and (result["from"] or result["until"]):
+        raise CliError("only= cannot be combined with from= or until=", 2)
+    if result["from"] and result["until"] and result["from"] > result["until"]:
+        raise CliError("from= must not be greater than until=", 2)
     if result["lite"]:
         result["review_rounds"] = min(result["review_rounds"], 2)
     return result
@@ -405,37 +356,6 @@ def resolve_repo(explicit: str | None, cwd: Path, home: Path) -> dict[str, Any]:
     if unique:
         raise CliError("several checkouts found; ask the user", 3, candidates=unique)
     raise CliError("no oceanview_amazonconnect checkout found; ask the user for REPO", 3)
-
-
-def _find_named(base: Path, name: str, depth: int) -> list[Path]:
-    hits: list[Path] = []
-    if depth < 0 or not base.is_dir():
-        return hits
-    try:
-        children = [c for c in base.iterdir() if c.is_dir() and not c.is_symlink()]
-    except OSError:
-        return hits
-    for child in children:
-        if child.name in ("node_modules", ".git", ".venv"):
-            continue
-        if child.name == name:
-            hits.append(child)
-        elif depth > 0:
-            hits += _find_named(child, name, depth - 1)
-    return hits
-
-
-def branch_name(key: str, summary: str) -> str:
-    words = [w for w in re.split(r"[^a-z0-9]+", summary.lower()) if w and w not in FILLER_WORDS]
-    prefix = f"feature/{key}-"
-    chosen: list[str] = []
-    for word in words[:5]:
-        if len(prefix + "-".join([*chosen, word])) > 50:
-            break
-        chosen.append(word)
-    if len(chosen) < 2 and len(words) >= 2:
-        raise CliError("summary too long to build a 2-word branch name; ask the user", 3)
-    return (prefix + "-".join(chosen)).rstrip("-")
 
 
 def create_branch(story: Story, state: dict[str, Any], summary: str, release: str | None) -> dict[str, Any]:
@@ -498,71 +418,6 @@ JIRA_CONTEXT_MARKER = "<!-- Generated by story-flow jira-context v1; Jira conten
 JIRA_KEY = re.compile(r"[A-Z][A-Z0-9_]*-\d+")
 JIRA_FIELDS = ("summary,status,description,issuetype,priority,parent,issuelinks,"
                "subtasks,labels,components,fixVersions,updated")
-
-
-def adf_markdown(value: Any) -> str:
-    """Render common ADF nodes; retain unsupported nodes as compact JSON."""
-    if value is None:
-        return "Not provided"
-    if isinstance(value, str):
-        return value
-    if not isinstance(value, dict):
-        return json.dumps(value, ensure_ascii=False, sort_keys=True)
-    kind = value.get("type")
-    if kind == "text" and isinstance(value.get("text"), str):
-        text = value["text"]
-        marks = value.get("marks", [])
-        if not isinstance(marks, list):
-            return json.dumps(value, ensure_ascii=False, sort_keys=True)
-        for mark in marks:
-            if not isinstance(mark, dict):
-                return json.dumps(value, ensure_ascii=False, sort_keys=True)
-            mark_type = mark.get("type")
-            if mark_type == "link" and isinstance(mark.get("attrs"), dict) and isinstance(mark["attrs"].get("href"), str):
-                text = f"{text} ({mark['attrs']['href']})"
-            elif mark_type == "strong":
-                text = f"**{text}**"
-            elif mark_type == "em":
-                text = f"*{text}*"
-            elif mark_type == "code":
-                text = f"`{text}`"
-            else:
-                return json.dumps(value, ensure_ascii=False, sort_keys=True)
-        return text
-    if kind == "hardBreak":
-        return "\n"
-    if kind in ("inlineCard", "blockCard") and isinstance(value.get("attrs"), dict):
-        url = value["attrs"].get("url")
-        if isinstance(url, str):
-            return url
-    children = value.get("content", [])
-    if not isinstance(children, list):
-        return json.dumps(value, ensure_ascii=False, sort_keys=True)
-    if kind in ("doc", "blockquote", "panel"):
-        return "\n\n".join(adf_markdown(child) for child in children)
-    if kind in ("paragraph", "heading"):
-        text = "".join(adf_markdown(child) for child in children)
-        if kind == "heading":
-            attrs = value.get("attrs")
-            level = attrs.get("level", 1) if isinstance(attrs, dict) else 1
-            return f"{'#' * min(max(level, 1), 6)} {text}" if isinstance(level, int) else text
-        return text
-    if kind in ("bulletList", "orderedList"):
-        return "\n".join(f"{'- ' if kind == 'bulletList' else str(i) + '. '}{adf_markdown(child)}"
-                         for i, child in enumerate(children, 1))
-    if kind == "listItem":
-        return "\n  ".join(adf_markdown(child) for child in children)
-    if kind == "codeBlock":
-        content = "".join(adf_markdown(child) for child in children)
-        fence = "`" * max(3, max((len(x) for x in re.findall(r"`+", content)), default=0) + 1)
-        return f"{fence}\n{content}\n{fence}"
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
-def jira_field_name(value: Any) -> str:
-    if isinstance(value, dict):
-        return str(value.get("name") or value.get("key") or "Not provided")
-    return str(value) if value is not None else "Not provided"
 
 
 def fetch_jira_issue(story: Story, key: str, acceptance_field: str | None) -> dict[str, Any]:
@@ -840,25 +695,6 @@ def check_approval(story: Story, state: dict[str, Any], kind: str, token: str) -
     return digest
 
 
-def classify_failure(error: str) -> str:
-    text = error.lower()
-    if re.search(r"\b(401|403)\b|unauthori[sz]ed|authenticat|forbidden|bad credentials|token|sign in|login", text):
-        return "auth"
-    if re.search(r"non-fast-forward|\[rejected\]|already exists|conflict|protected branch|fetch first|duplicate", text):
-        return "conflict"
-    if re.search(r"timed? ?out|timeout|connection (reset|refused)|temporar|\b(429|502|503|504)\b|rate limit|could not resolve host|network", text):
-        return "transient"
-    if re.search(r"\b(400|404|422)\b|invalid|required|not found|no such|validation", text):
-        return "validation"
-    return "unknown"
-
-
-def failure_signature(op_name: str, error: str) -> str:
-    normalized = re.sub(r"[0-9a-f]{7,40}|\d+", "#", error.strip().lower())
-    normalized = re.sub(r"\s+", " ", normalized)
-    return sha256_bytes(f"{op_name}|{normalized}".encode())[:16]
-
-
 def record_failure(state: dict[str, Any], op_name: str, error: str) -> dict[str, Any]:
     sig = failure_signature(op_name, error)
     klass = classify_failure(error)
@@ -868,10 +704,6 @@ def record_failure(state: dict[str, Any], op_name: str, error: str) -> dict[str,
     state["failures"][op_name] = {"signature": sig, "class": klass, "count": count, "error": error[-2000:], "updated": iso(now())}
     retry = not blocked and klass in ("transient", "unknown")
     return {"op": op_name, "class": klass, "identical_count": count, "blocked": blocked, "retry_allowed": retry}
-
-
-def ledger_entry(state: dict[str, Any], op_name: str) -> dict[str, Any] | None:
-    return state["operations"].get(op_name)
 
 
 def set_op(state: dict[str, Any], op_name: str, status: str, digest: str, ref: str = "") -> None:
@@ -905,36 +737,6 @@ def begin_op(story: Story, state: dict[str, Any], kind: str, op: str, token: str
 
 
 # --------------------------------------------------------------------------- write operations (gated)
-
-
-def load_publish_payload(data: bytes) -> dict[str, Any]:
-    try:
-        payload = json.loads(data)
-        commit, push = payload["commit"], payload["push"]
-        message, files, branch = commit["message"], commit["files"], push["branch"]
-    except (ValueError, KeyError, TypeError) as exc:
-        raise CliError(f"publish payload must be JSON with commit.message, commit.files, push.branch: {exc}", 2) from exc
-    if not isinstance(message, str) or not message.strip():
-        raise CliError("commit message is empty", 2)
-    if not isinstance(files, list) or not files or not all(isinstance(f, str) and f for f in files):
-        raise CliError("commit.files must be a non-empty list of paths", 2)
-    return payload
-
-
-def approved_file_snapshot(repo: Path, files: list[str]) -> dict[str, str]:
-    snapshot: dict[str, str] = {}
-    for file in files:
-        rel = Path(file)
-        if rel.is_absolute() or ".." in rel.parts:
-            raise CliError(f"file not allowed in commit: {file}", 4)
-        path = repo / rel
-        if path.is_symlink():
-            raise CliError(f"cannot commit symlink: {file}", 4)
-        if path.exists():
-            snapshot[file] = {"sha256": sha256_bytes(path.read_bytes()), "mode": oct(path.stat().st_mode & 0o777), "type": "file"}
-        else:
-            snapshot[file] = {"type": "missing"}
-    return snapshot
 
 
 def staged_paths(repo: Path) -> list[str]:
@@ -1053,33 +855,6 @@ def do_push(story: Story, state: dict[str, Any], token: str) -> dict[str, Any]:
     return {"op": "publish.push", "action": "done", "ref": head}
 
 
-def plain_adf_comment(body: Any) -> str:
-    """Decode only plain-text ADF; unknown structures cannot prove uniqueness."""
-    if isinstance(body, str):
-        return body
-    if not isinstance(body, dict) or body.get("type") != "doc" or not isinstance(body.get("content"), list):
-        raise CliError("cannot safely compare an existing Jira comment", 4)
-    paragraphs = []
-    for paragraph in body["content"]:
-        if not isinstance(paragraph, dict) or paragraph.get("type") != "paragraph":
-            raise CliError("cannot safely compare rich Jira comments", 4)
-        content = paragraph.get("content", [])
-        if not isinstance(content, list):
-            raise CliError("cannot safely compare an existing Jira comment", 4)
-        parts = []
-        for node in content:
-            if not isinstance(node, dict):
-                raise CliError("cannot safely compare an existing Jira comment", 4)
-            if node.get("type") == "text" and isinstance(node.get("text"), str) and not node.get("marks"):
-                parts.append(node["text"])
-            elif node.get("type") == "hardBreak":
-                parts.append("\n")
-            else:
-                raise CliError("cannot safely compare rich Jira comments", 4)
-        paragraphs.append("".join(parts))
-    return "\n".join(paragraphs)
-
-
 def exact_jira_comment_exists(story: Story, body: str) -> bool:
     result = run(["acli", "jira", "workitem", "comment", "list", "--key", story.key,
                   "--paginate", "--json"], cwd=story.repo, timeout=120)
@@ -1143,10 +918,6 @@ def post_acli_comment(story: Story, state: dict[str, Any], token: str) -> tuple[
 
 
 # --------------------------------------------------------------------------- read-only checks
-
-
-def comment_fingerprint(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()[:120]
 
 
 def jira_comment_duplicate(story: Story, body: str) -> bool | None:
@@ -1257,47 +1028,33 @@ def duplicate_check(story: Story, state: dict[str, Any], kind: str, branch: str 
 # --------------------------------------------------------------------------- resume and reports
 
 
-def next_step(state: dict[str, Any], start: int | None, only: int | None, deep_review: bool) -> dict[str, Any]:
-    if only:
-        return {"step": only, "name": STEPS[only], "mode": "only"}
+def next_step(state: dict[str, Any], start: int | None, only: int | None, deep_review: bool,
+              until: int | None = None) -> dict[str, Any]:
+    if only and (start or until):
+        raise CliError("--only cannot be combined with --from or --until", 2)
+    if start and until and start > until:
+        raise CliError("--from must not be greater than --until", 2)
     for name, failure in state["failures"].items():
         if failure["count"] >= FAILURE_CAP:
             return {"step": None, "blocked": name, "failure": failure, "mode": "blocked"}
-    for n in range(start or 1, 14):
+    if only:
+        return {"step": only, "name": STEPS[only], "mode": "only"}
+    if start and until and start > 1:
+        incomplete = [n for n in range(1, start)
+                      if state["steps"][str(n)]["status"] not in ("done", "skipped")
+                      and not (n == 8 and not deep_review and state["steps"][str(n)]["status"] == "todo")]
+        if incomplete:
+            raise CliError("earlier steps are incomplete; resume them before starting this phase", 4,
+                           incomplete_steps=incomplete)
+    for n in range(start or 1, (until or 13) + 1):
         step = state["steps"][str(n)]
         if n == 8 and not deep_review and step["status"] == "todo":
             continue
         if step["status"] not in ("done", "skipped"):
             return {"step": n, "name": STEPS[n], "status": step["status"], "mode": "resume"}
+    if until is not None:
+        return {"step": None, "mode": "phase-complete", "until": until}
     return {"step": None, "mode": "complete"}
-
-
-def render_jira_comment(state: dict[str, Any]) -> str:
-    """Draft a comment from recorded state; never infer missing results."""
-    pr_url = state.get("pr_url")
-    if not isinstance(pr_url, str) or not pr_url.strip():
-        raise CliError("PR URL is not recorded; cannot draft the Jira comment", 3)
-    subtask_op = state["operations"].get("subtasks.create", {})
-    subtasks = subtask_op.get("ref") if subtask_op.get("status") == "done" else None
-    lines = [f"PR: {pr_url}", f"Branch: {state.get('feature_branch') or 'Not recorded'}",
-             f"Subtasks: {subtasks or 'Not recorded'}", "", "Checks:"]
-    if state["checks"]:
-        for package, check in sorted(state["checks"].items()):
-            lines.append(f"- {package}: {check.get('result', 'Not recorded')}")
-    else:
-        lines.append("- Not recorded")
-    lines.extend(["", "Reviews:"])
-    if state["reviews"]:
-        for review in sorted(state["reviews"], key=lambda row: row["round"]):
-            lines.append(f"- Round {review['round']}: findings {review['findings']} (high/medium/low); "
-                         f"fixed {review.get('fixed') or 'Not recorded'}; checks {review.get('checks') or 'Not recorded'}")
-    else:
-        lines.append("- Not recorded")
-    lines.extend(["", "Open items:"])
-    lines.extend(f"- {item}" for item in state["open_items"])
-    if not state["open_items"]:
-        lines.append("- None recorded")
-    return "\n".join(lines) + "\n"
 
 
 def render_report(state: dict[str, Any], kind: str) -> str:
@@ -1360,6 +1117,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("next")
     story_args(sp)
     sp.add_argument("--from", dest="start", type=int, choices=sorted(STEPS))
+    sp.add_argument("--until", type=int, choices=sorted(STEPS))
     sp.add_argument("--only", type=int, choices=sorted(STEPS))
     sp.add_argument("--deep-review", action="store_true")
     sp = sub.add_parser("fingerprint")
@@ -1424,12 +1182,6 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def read_input(file: str | None) -> bytes:
-    if not file or file == "-":
-        return sys.stdin.buffer.read()
-    return Path(file).read_bytes()
-
-
 def dispatch(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     cmd = args.cmd
     if cmd == "parse":
@@ -1481,7 +1233,7 @@ def story_command(story: Story, state: dict[str, Any], args: argparse.Namespace)
     if cmd == "jira-context":
         return jira_context(story, args.acceptance_field), 0, False
     if cmd == "next":
-        return next_step(state, args.start, args.only, args.deep_review), 0, False
+        return next_step(state, args.start, args.only, args.deep_review, args.until), 0, False
     if cmd == "checks":
         packages = args.package or state["packages"]
         if not packages:

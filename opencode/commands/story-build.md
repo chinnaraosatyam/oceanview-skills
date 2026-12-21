@@ -3,4 +3,4 @@ description: "Build and review a Jira story through Story Flow steps 7-10: /stor
 agent: story-flow
 subagent: false
 ---
-story run $ARGUMENTS from=7 only=10
+story run $ARGUMENTS from=7 until=10

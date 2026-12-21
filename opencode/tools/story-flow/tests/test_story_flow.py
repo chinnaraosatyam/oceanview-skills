@@ -38,6 +38,15 @@ def sh(cwd: Path, *cmd: str) -> str:
 
 
 class ParseTests(unittest.TestCase):
+    def test_split_helpers_remain_available_via_entrypoint(self) -> None:
+        from story_flow_functions.branch_name import branch_name
+        from story_flow_functions.normalize_key import normalize_key
+        from story_flow_functions.render_jira_comment import render_jira_comment
+
+        self.assertIs(sf.branch_name, branch_name)
+        self.assertIs(sf.normalize_key, normalize_key)
+        self.assertIs(sf.render_jira_comment, render_jira_comment)
+
     def test_parse_normalises_key_and_flags(self) -> None:
         r = sf.parse_command("/story OCEAN -1234 lite from=5 release=7 review-rounds=4")
         self.assertEqual(r["key"], KEY)
@@ -61,6 +70,41 @@ class ParseTests(unittest.TestCase):
     def test_parse_rejects_from_and_only(self) -> None:
         with self.assertRaises(sf.CliError):
             sf.parse_command("OCEAN-1 from=2 only=3")
+
+    def test_parse_accepts_inclusive_phase_bounds(self) -> None:
+        plan = sf.parse_command("/story OCEAN-1234 until=6")
+        build = sf.parse_command("/story OCEAN-1234 from=7 until=10")
+        ship = sf.parse_command("/story OCEAN-1234 from=11 until=13")
+        self.assertEqual((plan["from"], plan["until"]), (None, 6))
+        self.assertEqual((build["from"], build["until"]), (7, 10))
+        self.assertEqual((ship["from"], ship["until"]), (11, 13))
+
+    def test_parse_rejects_invalid_phase_bounds(self) -> None:
+        for raw in ("OCEAN-1 from=10 until=7", "OCEAN-1 only=6 until=6", "OCEAN-1 until=14"):
+            with self.subTest(raw=raw), self.assertRaises(sf.CliError):
+                sf.parse_command(raw)
+
+    def test_next_step_phase_bounds_and_prerequisites(self) -> None:
+        state = sf.new_state(sf.Story(Path.cwd(), KEY), False, None)
+        self.assertEqual(sf.next_step(state, None, None, False, 6)["step"], 1)
+        with self.assertRaises(sf.CliError) as error:
+            sf.next_step(state, 7, None, False, 10)
+        self.assertEqual(error.exception.extra["incomplete_steps"], list(range(1, 7)))
+        for n in range(1, 7):
+            state["steps"][str(n)]["status"] = "done"
+        self.assertEqual(sf.next_step(state, None, None, False, 6)["mode"], "phase-complete")
+        self.assertEqual(sf.next_step(state, 7, None, False, 10)["step"], 7)
+        for n in (7, 9, 10):
+            state["steps"][str(n)]["status"] = "done"
+        self.assertEqual(sf.next_step(state, 7, None, False, 10)["mode"], "phase-complete")
+        self.assertEqual(sf.next_step(state, 11, None, False, 13)["step"], 11)
+        with self.assertRaises(sf.CliError):
+            sf.next_step(state, 11, None, True, 13)  # deep review is not complete
+
+    def test_only_does_not_bypass_failure_cap(self) -> None:
+        state = sf.new_state(sf.Story(Path.cwd(), KEY), False, None)
+        state["failures"]["publish.pr"] = {"count": sf.FAILURE_CAP}
+        self.assertEqual(sf.next_step(state, None, 11, False)["mode"], "blocked")
 
     def test_remote_parsing(self) -> None:
         self.assertEqual(sf.parse_remote("git@github.com:otto-ec/oceanview_amazonconnect.git"), "otto-ec/oceanview_amazonconnect")
@@ -225,6 +269,20 @@ class StoryTests(unittest.TestCase):
         self.assertEqual(r["step"], 9)  # step 8 skipped without deep-review
         _, r = cli("next", *self.base, "--deep-review")
         self.assertEqual(r["step"], 8)
+
+    def test_next_cli_honors_phase_boundaries(self) -> None:
+        cli("init", *self.base)
+        code, result = cli("next", *self.base, "--until", "6")
+        self.assertEqual((code, result["step"]), (0, 1))
+        code, result = cli("next", *self.base, "--from", "7", "--until", "10")
+        self.assertEqual(code, 4, result)
+        self.assertEqual(result["incomplete_steps"], list(range(1, 7)))
+        for n in range(1, 7):
+            cli("state", *self.base, "set-step", "--step", str(n), "--status", "done")
+        self.assertEqual(cli("next", *self.base, "--until", "6")[1]["mode"], "phase-complete")
+        code, result = cli("next", *self.base, "--from", "7", "--until", "10")
+        self.assertEqual((code, result["step"]), (0, 7))
+        self.assertEqual(cli("next", *self.base, "--from", "7", "--only", "10")[0], 2)
 
     def test_status_dashboard_reflects_progress_and_blockers(self) -> None:
         cli("init", *self.base)
@@ -824,6 +882,16 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue((self.repo / ".git/graphify/graphify-out/graph.json").is_file())
         self.assertIn("--code-only", self.log.read_text())
         self.assertIn("Code graph ready", result.stdout)
+
+    def test_installed_helper_imports_split_functions(self) -> None:
+        result = self.install(self.tmp, "--repo", str(self.repo), "--no-graphify")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        helper = self.repo / ".opencode/tools/story-flow/story_flow.py"
+        self.assertTrue((helper.parent / "story_flow_functions/normalize_key.py").is_file())
+        call = subprocess.run([sys.executable, str(helper), "parse", "/story", KEY],
+                              cwd=self.tmp, capture_output=True, text=True, check=False)
+        self.assertEqual(call.returncode, 0, call.stderr)
+        self.assertEqual(json.loads(call.stdout)["key"], KEY)
 
     def test_repo_install_supports_git_worktree(self) -> None:
         sh(self.repo, "git", "-c", "user.name=Test", "-c", "user.email=test@example.com",

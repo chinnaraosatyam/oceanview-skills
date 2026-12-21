@@ -2,10 +2,12 @@
 
 `story_flow.py` is the deterministic helper for the `/story` workflow. The
 `story-flow` agent calls it for checks, state, approvals, Git operations, comment
-drafting, and reports. The current workflow still uses agents for planning,
-implementation, reviews, and some external writes. It uses Python 3.11+ standard
-library only, with read-only GitHub REST GETs (`GITHUB_PERSONAL_ACCESS_TOKEN`)
-and the `git`/`acli` binaries.
+drafting, and reports. Independent helpers are being moved into
+`story_flow_functions/`, one function per file; `story_flow.py` remains the CLI
+entry point and retains the stateful workflow functions. The current workflow
+still uses agents for planning, implementation, reviews, and some external
+writes. It uses Python 3.11+ standard library only, with read-only GitHub REST
+GETs (`GITHUB_PERSONAL_ACCESS_TOKEN`) and the `git`/`acli` binaries.
 
 Commands print one JSON object, except that successful `finish` prints Markdown
 directly. Errors from `finish` still print JSON. Exit codes: `0` ok, `1` operation failed

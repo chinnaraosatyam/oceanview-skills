@@ -56,10 +56,13 @@ class ToolkitConfigTests(unittest.TestCase):
         self.assertIn("resource: \"git push -f *\"", text)
         self.assertNotIn("resource: \"git push *-f*\"", text)
 
-    def test_story_jira_denies_execute_write(self) -> None:
+    def test_story_jira_prompts_for_link_writes(self) -> None:
         text = (ROOT / "opencode" / "agents" / "story-jira.md").read_text()
         section = text[text.index("- action: atlassian_executeWrite"):text.index("- action: atlassian_addOrEditJiraIssueComment")]
-        self.assertIn("effect: deny", section)
+        self.assertIn("effect: ask", section)
+        self.assertNotIn("effect: allow", section)
+        self.assertIn("never choose or request **Allow always**", text)
+        self.assertIn('name: "createJiraIssueLink"', text)
 
 
 if __name__ == "__main__":
