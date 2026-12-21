@@ -3,4 +3,4 @@ description: "Plan a Jira story through Story Flow steps 1-6: /story-plan OCEAN-
 agent: story-flow
 subagent: false
 ---
-story run $ARGUMENTS only=6
+story run $ARGUMENTS until=6

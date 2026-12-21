@@ -289,7 +289,7 @@ def parse_command(raw: str) -> dict[str, Any]:
     tokens = raw.split()
     result: dict[str, Any] = {
         "key": None, "lite": False, "deep_review": False, "repo": None, "from": None,
-        "only": None, "release": None, "review_rounds": 2, "unknown": [],
+        "only": None, "until": None, "release": None, "review_rounds": 2, "unknown": [],
     }
     key_text: list[str] = []
     for tok in tokens:
@@ -305,7 +305,7 @@ def parse_command(raw: str) -> dict[str, Any]:
             name = name.lower()
             if name == "repo":
                 result["repo"] = value
-            elif name in ("from", "only"):
+            elif name in ("from", "until", "only"):
                 if not value.isdigit() or int(value) not in STEPS:
                     raise CliError(f"{name} must be a step 1-13", 2)
                 result[name] = int(value)
@@ -325,8 +325,10 @@ def parse_command(raw: str) -> dict[str, Any]:
     if not key:
         raise CliError("no Jira key found; ask the user", 3)
     result["key"] = key
-    if result["from"] and result["only"]:
-        raise CliError("use either from= or only=, not both", 2)
+    if result["only"] and (result["from"] or result["until"]):
+        raise CliError("only= cannot be combined with from= or until=", 2)
+    if result["from"] and result["until"] and result["from"] > result["until"]:
+        raise CliError("from= must not be greater than until=", 2)
     if result["lite"]:
         result["review_rounds"] = min(result["review_rounds"], 2)
     return result
@@ -1026,18 +1028,32 @@ def duplicate_check(story: Story, state: dict[str, Any], kind: str, branch: str 
 # --------------------------------------------------------------------------- resume and reports
 
 
-def next_step(state: dict[str, Any], start: int | None, only: int | None, deep_review: bool) -> dict[str, Any]:
-    if only:
-        return {"step": only, "name": STEPS[only], "mode": "only"}
+def next_step(state: dict[str, Any], start: int | None, only: int | None, deep_review: bool,
+              until: int | None = None) -> dict[str, Any]:
+    if only and (start or until):
+        raise CliError("--only cannot be combined with --from or --until", 2)
+    if start and until and start > until:
+        raise CliError("--from must not be greater than --until", 2)
     for name, failure in state["failures"].items():
         if failure["count"] >= FAILURE_CAP:
             return {"step": None, "blocked": name, "failure": failure, "mode": "blocked"}
-    for n in range(start or 1, 14):
+    if only:
+        return {"step": only, "name": STEPS[only], "mode": "only"}
+    if start and until and start > 1:
+        incomplete = [n for n in range(1, start)
+                      if state["steps"][str(n)]["status"] not in ("done", "skipped")
+                      and not (n == 8 and not deep_review and state["steps"][str(n)]["status"] == "todo")]
+        if incomplete:
+            raise CliError("earlier steps are incomplete; resume them before starting this phase", 4,
+                           incomplete_steps=incomplete)
+    for n in range(start or 1, (until or 13) + 1):
         step = state["steps"][str(n)]
         if n == 8 and not deep_review and step["status"] == "todo":
             continue
         if step["status"] not in ("done", "skipped"):
             return {"step": n, "name": STEPS[n], "status": step["status"], "mode": "resume"}
+    if until is not None:
+        return {"step": None, "mode": "phase-complete", "until": until}
     return {"step": None, "mode": "complete"}
 
 
@@ -1101,6 +1117,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("next")
     story_args(sp)
     sp.add_argument("--from", dest="start", type=int, choices=sorted(STEPS))
+    sp.add_argument("--until", type=int, choices=sorted(STEPS))
     sp.add_argument("--only", type=int, choices=sorted(STEPS))
     sp.add_argument("--deep-review", action="store_true")
     sp = sub.add_parser("fingerprint")
@@ -1216,7 +1233,7 @@ def story_command(story: Story, state: dict[str, Any], args: argparse.Namespace)
     if cmd == "jira-context":
         return jira_context(story, args.acceptance_field), 0, False
     if cmd == "next":
-        return next_step(state, args.start, args.only, args.deep_review), 0, False
+        return next_step(state, args.start, args.only, args.deep_review, args.until), 0, False
     if cmd == "checks":
         packages = args.package or state["packages"]
         if not packages:

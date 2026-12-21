@@ -46,13 +46,7 @@ permissions:
     effect: allow
   - action: atlassian_executeWrite
     resource: "*"
-    effect: deny
-  - action: atlassian_createJiraIssue
-    resource: "*"
-    effect: allow
-  - action: atlassian_createJiraIssueLink
-    resource: "*"
-    effect: allow
+    effect: ask
   - action: atlassian_addOrEditJiraIssueComment
     resource: "*"
     effect: allow
@@ -73,7 +67,7 @@ Use the cloudId from the prompt; else `otto-eg.atlassian.net`; else call `getAcc
 ## action=create-subtasks
 1. `getJiraIssue <STORY>` (fields `subtasks`) and skip any subtask whose summary already exists; report it as `exists`.
 2. In the payload order (`[A]` first), call `createJiraIssue` with `projectKey`, `issueType` (given subtask type), `parent` = story key, `summary`, `description` (markdown), optional `labels`/`assignee`. Record each new key.
-3. For each dependency call `discover` once for `createJiraIssueLink`, then `executeWrite({ name: "createJiraIssueLink", cloudId, inputs: { linkType: "Blocks", inwardIssue: <BLOCKING>, outwardIssue: <BLOCKED> } })`.
+3. If dependencies exist, call `discover` once for `createJiraIssueLink` and confirm its returned `executeTool` is `executeWrite`. For each approved link call `executeWrite({ name: "createJiraIssueLink", cloudId, inputs: { linkType: "Blocks", inwardIssue: <BLOCKING>, outwardIssue: <BLOCKED> } })`. The `executeWrite` permission prompts for every call because MCP permissions cannot restrict the operation name. The user must inspect and approve each exact link with **Allow once**; never choose or request **Allow always**. If denied or unavailable, stop and report created keys and remaining links. Never call `executeWrite` for another operation.
 4. Verify with `getJiraIssue <STORY>` (subtasks) and report mismatches.
 5. On any failure stop immediately. Never retry and never create twice.
 
